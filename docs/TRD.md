@@ -444,8 +444,8 @@ def normalize_query(question: str) -> NormalizedQuery: ...
 
 | Layer | Mechanism | Exact Routing & Fallback Behavior |
 |---|---|---|
-| **Layer 1 (Deterministic Rules)** | Compiled regexes over `NormalizedQuery.canonical` | 1. **TABULAR triggers:** 10–15 digit bare roll (`\b\d{10,15}\b`), explicit roll pattern (`\broll\s*(?:no\.?|number)?\s*[:#]?\s*\d{4,}\b`), student-record phrases (`\bstudent\b.*\b(record|marks|score|result|grade|sgpa|roll|pass(?:ed)?)\b`), aggregate/analytics keywords (`how many`, `percentage`, `topper`, `\btop\b \d+`, `\bfail(?:ed|ure|s)?\b`, `backlog`, `below sgpa`, `sgpa >=`, `average`, `supplementary`).<br>2. **FACT attribute triggers:** `\bauthors?\s+of\b`, `\baffiliated\s+with\b`, `\bestablished\s+in\b`, `\blocated\s+in\b`, `\b(?:programs?|courses?)\s+offered\b`. |
-| **Layer 2 (LLM Classifier)** | `LLMProvider.generate(..., max_tokens=10, temperature=0)` | Prompt classifies ambiguous queries into `FACT | LOCAL | GLOBAL | TABULAR`. Priority parse order: `LOCAL → GLOBAL → TABULAR → FACT`. On provider error or `ExtractiveFallbackProvider`: deterministically returns `("FACT", "classifier_fallback:<reason>")` without crashing. |
+| **Layer 1 (Deterministic Rules)** | Compiled regexes over `NormalizedQuery.canonical` | 1. **TABULAR triggers:** 10–15 digit bare roll (`\b\d{10,15}\b`), explicit roll pattern (`\broll\s*(?:no\.?\|number)?\s*[:#]?\s*\d{4,}\b`), student-record phrases (`\bstudent\b.*\b(record\|marks\|score\|result\|grade\|sgpa\|roll\|pass(?:ed)?)\b`), aggregate/analytics keywords (`how many`, `percentage`, `topper`, `\btop\b \d+`, `\bfail(?:ed\|ure\|s)?\b`, `backlog`, `below sgpa`, `sgpa >=`, `average`, `supplementary`).<br>2. **FACT attribute triggers:** `\bauthors?\s+of\b`, `\baffiliated\s+with\b`, `\bestablished\s+in\b`, `\blocated\s+in\b`, `\b(?:programs?\|courses?)\s+offered\b`. |
+| **Layer 2 (LLM Classifier)** | `LLMProvider.generate(..., max_tokens=10, temperature=0)` | Prompt classifies ambiguous queries into `FACT \| LOCAL \| GLOBAL \| TABULAR`. Priority parse order: `LOCAL → GLOBAL → TABULAR → FACT`. On provider error or `ExtractiveFallbackProvider`: deterministically returns `("FACT", "classifier_fallback:<reason>")` without crashing. |
 | **Layer 3 (Store Dispatch)** | 4 specialized retrievers | - **`FACT`:** Hybrid Dense+Sparse RRF (`top_k=FACT_TOP_K=10`, optional rerank) packed to `CONTEXT_BUDGET_CHARS=5000`; records `sources=[{"source": ..., "section": ...}]`.<br>- **`GLOBAL`:** When `GLOBAL_CHUNK_FANOUT=1` (default), broad chunk fan-out (`top_k=GLOBAL_FANOUT_K=30`, packed to `5000` chars); sets `metadata["global_mode"]="chunks"`.<br>- **`LOCAL`:** Entity linking (`retrieval/entity_link.py`, `min_confidence=92`, max 3 entities) → 2-hop `GraphSearch.get_neighborhood(hops=2, max_edges=40)`. In `"hybrid"` mode (default), combines edge facts + remaining char budget (`max(1000, 5000 - len(edge_text))`) from `_fact_context()`. On `graph_miss_vector` (0 linked entities/edges), MUST call `_fact_context(..., top_k=FACT_TOP_K)` so `metadata["sources"]` is **always populated** (fixing existing bug at `router.py:266`).<br>- **`TABULAR`:** Runs `sql_templates` → `tabular_queries` returning `TabularResult`. If `ok=True`, returns verbatim short-circuit (`tabular_short_circuit=True`, `debug_sql` populated). If `ok=False` and `allow_fact_fallback=True` and `config.TABULAR_FACT_FALLBACK=1`, dispatches `_fact_context()` and preserves `metadata["original_qtype"]="TABULAR"`, `metadata["fallback_reason"]`, and `metadata["route_trace"]=["TABULAR", "FACT"]`. |
 
 ### 4.3 Parameterized SQL Templates (`retrieval/sql_templates.py`)
@@ -747,10 +747,10 @@ Aligns 100% with `PROJECT.md § Interface Contracts #6 & #7`:
 | `GET /health` | Existing | Public | — | `{"status": "ok"}` |
 | `POST /query` | Existing (Upgraded) | Admin or scoped tenant | `QueryRequest {query, tenant_id, user_id?, channel?}` | `QueryResponse {query_type, answer, context_used, debug_sql?, original_qtype?, provider?, metadata}` *(fixes missing `debug_sql` on TABULAR)* |
 | `POST /query/stream` | **Target — M4** | Admin or scoped tenant | `QueryRequest` | SSE stream (`event: metadata \| token \| done \| error`) |
-| `GET /admin/status` | Existing | **Admin only** | — | `{ollama: {reachable, model, base_url, vram_used_gb, vram_total_gb}, provider, tenants, registered_tenant_count, total_docs, timestamp}` |
-| `GET /tenants` | Existing | Scoped (admin=all, tenant=own) | — | `{tenants: [{id, doc_count, student_count, has_manifest, has_duckdb, has_bm25, last_indexed}]}` |
+| `GET /admin/status` | Existing (Upgraded; new fields Target — M3/M4) | **Admin only** | — | `{ollama: {reachable, model, base_url, vram_used_gb, vram_total_gb}, provider, tenants, registered_tenant_count, total_docs, timestamp}` |
+| `GET /tenants` | Existing (Upgraded; new fields Target — M3/M4) | Scoped (admin=all, tenant=own) | — | `{tenants: [{id, doc_count, student_count, has_manifest, has_duckdb, has_bm25, last_indexed}]}` |
 | `POST /tenants` | **Target — M4** | **Admin only** | `{"tenant_id": str, "description"?: str}` | `{"tenant_id": str, "created": bool, "path": str}` (`201` / `400` invalid ID / `409` exists) |
-| `GET /review` | Existing | Scoped | Optional `?tenant_id=` | `{items: [{roll_no, name, flags, gap, derived_max, raw_block, tenant_id}], total}` |
+| `GET /review` | Existing (Upgraded; new fields Target — M3/M4) | Scoped | Optional `?tenant_id=` | `{items: [{roll_no, name, flags, gap, derived_max, raw_block, tenant_id}], total}` |
 | `POST /review/{tenant_id}/{record_id}/resolve` | **Target — M4** | **Admin only** | `{"action": "approve" \| "reject", "notes"?: str}` | `{"tenant_id", "record_id", "action", "resolved": true}` |
 | `GET /documents` | Existing | Admin or matching tenant | `?tenant_id=<id>` | `{documents: [{doc_id, file_hash, parse_status, last_indexed_at, error_message, page_count, file_size_bytes, flags}], total}` |
 | `DELETE /documents/{tenant_id}/{filename}` | **Target — M4** | **Admin only** | Path `tenant_id`, `filename` | `{"tenant_id", "filename", "deleted": true, "reindexed": bool}` |
@@ -829,7 +829,7 @@ Aligns 100% with `PROJECT.md § Interface Contracts #6 & #7`:
 | `CONTEXT_BUDGET_CHARS`, `FACT_TOP_K`, `LOCAL_CONTEXT_MODE`, `LOCAL_VECTOR_K`, `GLOBAL_CHUNK_FANOUT`, `GLOBAL_FANOUT_K` | `5000` / `10` / `"hybrid"` / `15` / `"1"` / `30` | Existing | Retrieval budgets & empirically validated route modes |
 | `ROUTER_CACHE_MAX_SIZE`, `AUDIT_LOG_PATH` | `16` / `data/audit.jsonl` | **Target — M4** | Bounded LRU router cache & hash-chained audit trail |
 | `NEXT_PUBLIC_API_BASE`, `NEXT_PUBLIC_API_KEY` | `http://127.0.0.1:8000` / `""` | **Target — M5** / Existing | Next.js dashboard & `/m` PWA API endpoint & key |
-| `API_URL`, `BOT_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS`, `TELEGRAM_TENANT_ID`, `WHATSAPP_WEBHOOK_SECRET` | — | **Target — M5** / Existing | Hardened chat bot connectivity & auth |
+| `API_URL`, `API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS`, `TELEGRAM_TENANT_ID`, `WHATSAPP_WEBHOOK_SECRET` | — | **Target — M5** / Existing | Hardened chat bot connectivity & auth |
 
 ### 9.2 Packaging, Docker & CI/CD Modernization (Target — M5)
 - **Python Packaging (`pyproject.toml`, `uv.lock`, `pytest.ini`):**
@@ -853,7 +853,7 @@ Aligns 100% with `PROJECT.md § Interface Contracts #6 & #7`:
 
 | Layer | Suite / Tooling | Scope & Pass Criteria |
 |---|---|---|
-| **L1: Unit & Contract Tests** | `pytest -q` (`tests/test_*.py`, baseline: `310 passed, 1 skipped` `[Measured Baseline]`), `flutter test` (`mobile/test/`), `tsc --noEmit` + `eslint` | Hermetic, zero network, validates `NormalizedQuery`, `TabularResult`, RRF fusion, `LLMProvider` zero-egress, `SourceAdapter`, SQL guardrails, hash-chained `audit.jsonl`, `CATEGORY_WEIGHTS == 1.00`, and Flutter retriever/UI. |
+| **L1: Unit & Contract Tests** | `pytest -q` (`tests/test_*.py`, baseline: `374 passed, 19 skipped` via `uv run pytest -q --ignore=tests/e2e` `[Measured Baseline]`), `flutter test` (`mobile/test/`), `tsc --noEmit` + `eslint` | Hermetic, zero network, validates `NormalizedQuery`, `TabularResult`, RRF fusion, `LLMProvider` zero-egress, `SourceAdapter`, SQL guardrails, hash-chained `audit.jsonl`, `CATEGORY_WEIGHTS == 1.00`, and Flutter retriever/UI. |
 | **L2: Integration & API Contract** | FastAPI `TestClient` / `httpx.AsyncClient` + temp tenants | Validates all 18 endpoints (incl. SSE `POST /query/stream`, multi-stage `/upload`, `POST /tenants`, `DELETE /documents`, `POST /review/.../resolve`, live `/audit/stream`, cross-tenant 403 isolation). |
 | **L3: 208-Q SIT World-Model Benchmark** | `tests/eval/run_eval.py` (RUN) → `score_answers.py` (CPU SCORE) on `tenant_bench` (`golden_bench.json`) | Frozen RUN/SCORE split, `ALLOW_EXTERNAL_LLM=0` (`enforce_no_egress`), `temp=0`, `num_ctx=2048`. **Gate:** Overall `≥ 88.9% (185/208)`, Unanswerable `20/20`, Artifact Floor ~`19.2%`, and pre-registered McNemar discordant-pair thresholds (`MCNEMAR_MIN_B = {0:5, 1:7, 2:9, 3:10, 4:12}`, one-sided α=0.05) across 2 independent runs for any retrieval/prompt change. |
 | **L4: SQL, Real Canary & Paraphrase Suites** | `golden_bench_sql.json` (`tenant_bench_sql`, 15 Qs), `golden_set.json` (`tenant_1`, 46 Qs), `paraphrase_set.json` (10 groups / 42 phrasings) | **Gates:** `15/15 (100%)` on `golden_bench_sql.json`; `≥ 21/22` on real TABULAR; `≥ 90% (≥ 9/10)` **correct** group stability on `paraphrase_set.json` (zero polarity inversions, zero `anti_gold` hits). |
@@ -920,3 +920,12 @@ Future optimizations MUST pass the L3 McNemar gate and MUST NOT re-introduce pre
 - **Decision:** Establish `audit/scorecard.py::CATEGORY_WEIGHTS` (`sum == 1.00`) as the sole source of truth imported by `api/audit_router.py` and served dynamically to `/audit`, replace all mocked checks with live runtime probes across all 21 audits, and append SHA-256 hash-chained records to `data/audit.jsonl` on every HTTP request.
 - **Consequences:** Makes the `/audit` console an authentic, investor- and auditor-verifiable governance gate rather than a demo facade; adds negligible `< 1 ms` per-request hash/append overhead.
 - **Revisit Trigger:** Add log rotation with signed checkpoint anchors (`audit_YYYY-MM.jsonl`) when single-file audit logs exceed 100 MB in v1.5/v2.0.
+
+## Appendix: Review Addenda
+
+- `AUDIT_REGISTRY` is defined in `api/audit_router.py`; no separate `audit/registry.py` exists in the baseline.
+- `pipeline.py` passes a `tempfile.TemporaryDirectory()` to `parse.py`, so the manifest DB is created under the temp dir's parent (e.g. `/tmp/manifest.db`).
+- The "30-hour build" copy lives in `dashboard/src/components/mobile/Composer.tsx` (used by `/m`).
+- `POST /review/{tenant_id}/{record_id}/resolve`: `record_id` maps to `needs_review.roll_no` (URL-encoded).
+- `AndroidManifest.xml` lacks `android.permission.INTERNET` today (Target — M5).
+- FR-18 PII scope: see PRD Appendix; includes `dashboard/src/app/m/page.tsx`, `mobile/lib/demo/golden_qa.dart`, `tests/test_live_api.py`, `scripts/test_upgrades.py`, `benchmark_models*.py`, `tests/eval/golden_set.json`.

@@ -10,7 +10,7 @@ relationships, corpus-wide fan-out for overall questions.**
 > **The engine is built, benchmarked, and beats two rival architectures on the same hardware.
 > The phone build puts it on the device's own silicon.**
 
-Problem, approach and measured results: **[`docs/OVERVIEW.md`](docs/OVERVIEW.md)**.
+Problem, approach and measured results: **[`docs/OVERVIEW.md`](docs/OVERVIEW.md)**. Product and technical specs: **[`docs/PRD.md`](docs/PRD.md)** · **[`docs/TRD.md`](docs/TRD.md)**.
 
 <p>
 <img alt="bench 88.9%" src="https://img.shields.io/badge/bench-88.9%25%20(208q)-success">

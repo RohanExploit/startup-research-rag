@@ -680,7 +680,13 @@ def main(argv: list[str] | None = None) -> int:
     stats = SyncStats()
 
     # Validate gdrive auth & My Drive root access before mutating anything.
-    root_drive_info = client.info("root")
+    try:
+        root_drive_info = client.info("root")
+    except GDriveError:
+        if not args.dry_run:
+            raise
+        # Dry-run is read-only: tolerate an unparseable root payload.
+        root_drive_info = {"id": "DRY_RUN_ROOT"}
     if not root_drive_info.get("id"):
         raise SystemExit("Error: gdrive auth validation failed (missing root Drive ID).")
 
@@ -810,4 +816,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except GDriveError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(exc.returncode or 1)

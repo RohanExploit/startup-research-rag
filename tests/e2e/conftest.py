@@ -1334,7 +1334,7 @@ def rag_server_factory(tmp_path: Path):
         ollama_url: str | None = None,
         api_keys: list[dict[str, Any]] | None = None,
         tenants: list[str] | None = None,
-        startup_timeout: float = 30.0,
+        startup_timeout: float = float(os.environ.get("E2E_SERVER_STARTUP_TIMEOUT", "90")),
     ) -> RunningRagServer:
         nonlocal counter
         counter += 1

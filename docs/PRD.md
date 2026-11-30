@@ -449,7 +449,7 @@ This metric prevents optimizing for vanity query volume at the expense of instit
 | **Quality** | Wrong-and-Confident Count (Real Pilot Queries) | Not yet measured (0 pilots) | `0` on internal E2E & adversarial suite | `≤ 1%` (aim `0`) on 100 real pilot Qs | `< 0.5%` continuously audited |
 | **Governance** | Live 21-Check Audit Gates (`01,03,06,07,10`) | Mocked (`10` broken; weights `0.93`/`1.08`) | `5/5` Gates PASS live; `weighted_score ≥ 85%`; `sum == 1.00` | `21/21` PASS in CI & nightly | Continuous SOC2/DPDP compliance pack |
 | **Performance** | Median Query Latency (4 GB VRAM RTX 2050) | `1.85 s` buffered | `≤ 2.0 s` buffered / `≤ 0.6 s` SSE TTFT | `≤ 1.5 s` / `≤ 0.4 s` TTFT | `≤ 1.0 s` / `≤ 0.3 s` TTFT |
-| **Engineering** | Automated Test Coverage (Unit + E2E + Adversarial) | `310` unit passed, `1` skipped | 100% Unit + E2E Tiers 1–4 + Tier 5 Adversarial PASS | + Multi-run CI confidence intervals + Android device telemetry | Automated canary gates on every PR |
+| **Engineering** | Automated Test Coverage (Unit + E2E + Adversarial) | `374` passed, `19` skipped (`uv run pytest -q --ignore=tests/e2e`) | 100% Unit + E2E Tiers 1–4 + Tier 5 Adversarial PASS | + Multi-run CI confidence intervals + Android device telemetry | Automated canary gates on every PR |
 | **Adoption & Commercial** | Live Pilot Colleges / Paying Customers | `0` pilots / `0` paying | `demo_college` reproducible in 1 cmd; pilot-ready package | `3` live pilots; `≥ 1` paying customer + case study (Month 6) | `15+` paying colleges + `5+` MIDC/SME accounts |
 
 ---
@@ -478,3 +478,12 @@ This metric prevents optimizing for vanity query volume at the expense of instit
 | **R-08** | **Prompt-Injection Defense Degrading Accuracy** (reverted generation-layer defense previously cost −1.4 pp on 208-Q bench) | Security / Quality | Medium | Medium | Security / Eval | Keep prompt-injection hardening out of the answer-synthesis system prompt; implement a dedicated pre-generation input classifier/detector gated by the 208-Q McNemar regression suite (`audit_07`). |
 | **R-09** | **Overfitting to DBATU Engineering Result Sheets** (failing to generalize to Shivaji Univ, SPPU, or SME CSV/XLSX tables) | Product Strategy | Medium | High | Ingestion Lead | Ship `SourceAdapter` protocol + `GenericTabularAdapter` (CSV/XLSX/MD) in M4 (`FR-15`) and isolate DBATU logic cleanly inside `DBATUResultPDFAdapter`. |
 | **R-10** | **Telemetry & Governance Drift** (scorecard weights diverging across backend/dashboard, mocked audit checks misleading operators) | Operational | High (pre-M4) → Low (post-M4) | High | Platform Lead | Enforce single source of truth `CATEGORY_WEIGHTS` (`sum == 1.00`) imported by API and served to UI, wire all 21 checks live (`FR-23`), and validate continuously in CI (`pytest` + E2E). |
+
+## Appendix: Review Addenda
+
+- **FR-18 PII scope:** beyond `auth/allowlist.json` and `bots/telegram_bot.py`, tracked files still containing developer IDs or real student names must be scrubbed or replaced with synthetic fixtures: `dashboard/src/app/m/page.tsx`, `mobile/lib/demo/golden_qa.dart`, `tests/test_live_api.py`, `scripts/test_upgrades.py`, `benchmark_models*.py`, `tests/eval/golden_set.json`, and `tests/test_*.py` fixtures.
+- **Resolve identifier:** `{record_id}` in `POST /review/{tenant_id}/{record_id}/resolve` maps to `needs_review.roll_no` (URL-encoded string).
+- **Android:** `android.permission.INTERNET` is absent from `AndroidManifest.xml` today (Target — M5).
+- **Key rotation:** the exposed Anthropic key tracked in `docs/PHASE_MINUS1_SECURITY.md` requires manual rotation (risk R-02).
+- **Test hygiene:** 18 `tests/test_*.py` files contain zero test functions; cleanup is an M5 task.
+- **World 3 data:** `tests/eval/golden_bench*.json` live in `tests/eval/`; generators are in `tests/eval/bench/`.
