@@ -100,9 +100,9 @@ def process_extractions(chunked_dir, graph_dir):
 
     chunk_files = list(chunked_dir.glob("*_chunks.json"))
 
-    # Filter out testing datasets (CSV and FUNSD) and synthetic template files
+    # Filter out synthetic benchmark/template datasets only (never exclude 'student' docs)
     excluded_keywords = [
-        "funsd", "student", "Indian_Students_Data",
+        "funsd", "Indian_Students_Data",
         "hr_policy", "financial_report", "project_proposal", "quarterly_review"
     ]
     chunk_files = [f for f in chunk_files if not any(kw in f.name.lower() for kw in excluded_keywords)]

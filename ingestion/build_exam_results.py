@@ -51,6 +51,7 @@ def build_exam_results(tenant_id: str = None) -> dict:
         "derived: students JOIN student_subjects; semester from subject_code; "
         f"is_fail = grade IN ({fail_list})"
     )  # mirrors the executed predicate exactly (quoted grades)
+    provenance_sql = provenance_text.replace("'", "''")
     con = duckdb.connect(str(dst))  # writes ONLY analytics.duckdb
     try:
         con.execute(f"ATTACH '{src.as_posix()}' AS src (READ_ONLY)")
@@ -69,9 +70,18 @@ def build_exam_results(tenant_id: str = None) -> dict:
                 s.seat_cancelled                             AS seat_cancelled,
                 TRY_CAST(regexp_extract(ss.subject_code, '[A-Za-z]+([0-9])', 1) AS INTEGER) AS semester,
                 (ss.grade IN ({fail_list}))                  AS is_fail,
-                CAST(NULL AS VARCHAR)                         AS department,
+                CASE
+                    WHEN regexp_matches(UPPER(ss.subject_code), '^BT(CO|CS)') THEN 'CSE'
+                    WHEN regexp_matches(UPPER(ss.subject_code), '^BT(ET|EC)') THEN 'ETC'
+                    WHEN regexp_matches(UPPER(ss.subject_code), '^BT(ME|MC)') THEN 'MECH'
+                    WHEN regexp_matches(UPPER(ss.subject_code), '^BT(CI|CV|CE)') THEN 'CIVIL'
+                    WHEN regexp_matches(UPPER(ss.subject_code), '^BT(EL|EE)') THEN 'ELEC'
+                    WHEN regexp_matches(UPPER(ss.subject_code), '^BT(AI|DS)') THEN 'AIDS'
+                    WHEN regexp_matches(UPPER(ss.subject_code), '^BTIT') THEN 'IT'
+                    ELSE NULLIF(regexp_extract(UPPER(ss.subject_code), '^(?:BT)?([A-Z]{2,5})', 1), '')
+                END                                          AS department,
                 'tabular.duckdb'                             AS source_file,
-                '{provenance_text}'                          AS provenance
+                '{provenance_sql}'                           AS provenance
             FROM src.student_subjects ss
             LEFT JOIN src.students s ON s.roll_no = ss.roll_no
         """)

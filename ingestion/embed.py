@@ -98,9 +98,8 @@ def process_chunk_embeddings(chunked_dir, embed_dir):
 
     embeddings = model.encode(texts, show_progress_bar=True)
 
-    # Save in the safe .npy/.json format (no pickle). keep_pickle=True also writes
-    # embeddings.pkl for backward compat with any older reader still expecting it.
-    save_embeddings(embed_dir, all_chunks, embeddings, keep_pickle=True)
+    # Save in the safe .npy/.json format only (no unsafe pickle files).
+    save_embeddings(embed_dir, all_chunks, embeddings, keep_pickle=False)
 
     logging.info(f"Saved {len(embeddings)} embeddings to {embed_dir} (embeddings.npy + chunks.json)")
 

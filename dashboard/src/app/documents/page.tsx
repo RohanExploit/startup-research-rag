@@ -68,7 +68,7 @@ export default function DocumentsPage() {
           </div>
           <div style={{ paddingBottom: 16, display: "flex", gap: 8, alignItems: "center" }}>
             <select className="tenant-select" value={tenant} onChange={e => setTenant(e.target.value)}>
-              {["tenant_1", "tenant_2", "stress_test"].map(t => (
+              {["tenant_1", "demo_college"].map(t => (
                 <option key={t} value={t}>{t}</option>
               ))}
             </select>

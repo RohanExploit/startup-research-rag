@@ -18,7 +18,22 @@ OLLAMA_API_URL = f"{config.OLLAMA_BASE_URL}/api/generate"
 MODEL_NAME = config.OLLAMA_MODEL
 OLLAMA_KEEP_ALIVE = "10m"
 
-_http_client = httpx.AsyncClient(timeout=60.0)
+_http_client: httpx.AsyncClient = httpx.AsyncClient(timeout=60.0)
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    global _http_client
+    if _http_client is None or _http_client.is_closed:
+        _http_client = httpx.AsyncClient(timeout=60.0)
+    return _http_client
+
+
+async def aclose_http_client() -> None:
+    """Close the shared router HTTP client cleanly on shutdown."""
+    global _http_client
+    if _http_client is not None and not _http_client.is_closed:
+        await _http_client.aclose()
+
 
 class QueryRouter:
     def __init__(self, tenant_id="tenant_1"):
@@ -28,11 +43,14 @@ class QueryRouter:
         self.cs = CommunitySearch(tenant_id)
 
     async def classify_query(self, query: str) -> str:
+        from retrieval.normalize import normalize_query
+
+        nq = normalize_query(query)
         # Deterministic override for student/tabular queries — skips the LLM
         # classify call entirely for the most common query shape (RTX2050 is
         # single-request-at-a-time on the 4B model, so every skipped call is
         # a full inference round-trip saved).
-        lower_q = query.lower()
+        lower_q = nq.canonical.lower()
         # Student-record shaped queries. Unambiguous multi-word phrases are matched
         # as plain substrings; the bare words "student"/"roll" are ambiguous (they
         # also appear in ordinary FACT/GLOBAL document questions, e.g. "student
@@ -55,20 +73,22 @@ class QueryRouter:
             r'|\b(record|marks|score|result|grade|sgpa|cgpa|pass(?:ed)?)\b.*\bstudent\b',
             re.IGNORECASE,
         )
+        # Word-boundary "top N" so "laptop" / "desktop" never false-trigger TABULAR.
+        top_n_re = re.compile(r'\btop\s+\d+\b', re.IGNORECASE)
         # Aggregation/analytical shaped queries — rule-based route to TABULAR BEFORE
         # any LLM classify call (P3.10). Deterministic + works with Ollama offline.
         agg_kw = [
             "how many", "how much", "list all", "list of student", "which students",
             "at least", "atleast", "or more", "average", "count of", "number of",
             "toppers", "topper", "pass percentage", "pass rate", "pass %",
-            "failed", "fail", "below sgpa", "sgpa below", "most subjects", "backlog",
-            "top ",
+            "failed", "fail", "below sgpa", "sgpa below", "sgpa >=", "most subjects", "backlog",
         ]
         is_tabular_kw = (
             any(k in lower_q for k in student_phrase_kw)
             or bool(roll_number_re.search(lower_q))
             or bool(bare_roll_re.search(lower_q))
             or bool(student_record_re.search(lower_q))
+            or bool(top_n_re.search(lower_q))
         )
         if is_tabular_kw or any(k in lower_q for k in agg_kw):
             return "TABULAR", None
@@ -111,7 +131,7 @@ Query: "{query}"
             "options": {"num_ctx": config.OLLAMA_NUM_CTX, "num_predict": 10, "temperature": 0}
         }
         try:
-            response = await _http_client.post(OLLAMA_API_URL, json=payload)
+            response = await _get_http_client().post(f"{config.OLLAMA_BASE_URL}/api/generate", json=payload)
             if response.status_code != 200:
                 logging.error(f"Ollama returned status {response.status_code}: {response.text}")
             response.raise_for_status()
@@ -188,7 +208,11 @@ Query: "{query}"
             qtype, fallback_reason = await self.classify_query(query)
         logging.info(f"Query classified as: {qtype}")
 
-        metadata = {"fallback_reason": fallback_reason} if fallback_reason else {}
+        original_qtype = qtype
+        route_trace = [qtype]
+        metadata = {"original_qtype": original_qtype, "route_trace": route_trace}
+        if fallback_reason:
+            metadata["fallback_reason"] = fallback_reason
         self._last_sources = []
 
         context = ""
@@ -207,27 +231,10 @@ Query: "{query}"
         elif qtype == "GLOBAL":
             context = self.cs.get_all_summaries()
         elif qtype == "LOCAL" and config.LOCAL_CONTEXT_MODE == "vector":
-            # Vector arm. Measured on the stress corpus: the gold answer string is present
-            # in the 2-hop graph-edge context for 2 of 20 LOCAL questions, and in plain
-            # retrieved chunk text for 18-19 of 20. Worse, on 5 questions link_entities
-            # matches a confident junk node ('the campus', 'committee') so `edges` is
-            # non-empty and the existing fallback below — which only fires when edges are
-            # EMPTY — never runs, blocking a context that already held the answer.
-            #
-            # Caveat kept in view: that comparison is substring-of-answer on name-shaped
-            # golds, and edges (A -> REL -> B) discard the sentence the names sat in, so
-            # some of the gap is the encoding rather than the retrieval. Hence a flag,
-            # defaulted to the graph, rather than a deletion.
             context = self._fact_context(query, top_k=config.LOCAL_VECTOR_K,
                                          budget=config.CONTEXT_BUDGET_CHARS)
             metadata["local_mode"] = "vector"
-            # Route stays LOCAL. Relabelling it FACT would inflate route-classification
-            # accuracy against a LOCAL-expected gold without answering anything better.
         elif qtype == "LOCAL":
-            # Link entities named in the QUESTION to graph nodes (the graph is
-            # keyed by entity names, not source filenames), then return their
-            # neighborhood. Deterministic; logs what matched so failures are
-            # diagnosable. Falls back to vector content when nothing links.
             from retrieval.entity_link import link_entities
 
             nodes = list(self.gs.G.nodes()) if self.gs.G is not None else []
@@ -244,13 +251,6 @@ Query: "{query}"
             metadata["linked_entities"] = matched
             logging.info("LOCAL entity-link: matched=%s edges=%d", matched, len(edges))
             if edges and config.LOCAL_CONTEXT_MODE == "hybrid":
-                # Both context types, because they fail in disjoint places. Measured on the
-                # bench: chunks beat edges 42/54 to 31/54 overall, yet lose three questions
-                # REPRODUCIBLY (BL011, BL040, BL051) — all two-hop questions whose second
-                # hop sits in a document the question's own wording never retrieves, so one
-                # query embedding fetches the first hop and misses the second. Edges follow
-                # the relation; chunks carry the sentence the relation was stated in.
-                # Edges lead because they are short, so a truncated tail costs less there.
                 edge_text = "\n".join(edges)
                 chunks = self._fact_context(
                     query, top_k=config.LOCAL_VECTOR_K,
@@ -262,39 +262,36 @@ Query: "{query}"
                 metadata["local_mode"] = "graph"
             else:
                 # entity absent from graph (coverage gap) -> degrade to FACT-like
-                # vector context rather than returning empty.
-                results = self.vs.search(query, top_k=3)
-                context = "\n".join(r["content"] for r in results)
+                # vector context via _fact_context so metadata["sources"] is populated.
+                context = self._fact_context(query, top_k=config.FACT_TOP_K)
                 metadata["local_mode"] = "graph_miss_vector"
         elif qtype == "TABULAR" and config.TABULAR_FACT_FALLBACK and \
                 not (config.tenant_dir(self.tenant_id) / "tabular.duckdb").exists():
             # Document-only tenant: no tabular.duckdb at all, so the entire TABULAR
-            # route is void (every lookup would raise FileNotFoundError or return a
-            # "no data" sentinel). Skip it and answer from the FACT vector path.
-            # This is the dominant Phase-0 miss (31/66 FACT stresskit Qs land here).
+            # route is void. Skip it and answer from the FACT vector path.
             context = self._fact_context(query)
             metadata["tabular_fallback"] = "TABULAR->FACT (no tabular.duckdb)"
+            metadata["fallback_reason"] = "no_db"
             qtype = "FACT"
+            route_trace.append("FACT")
             logging.info("TABULAR->FACT fallback: tenant has no tabular.duckdb")
         elif qtype == "TABULAR":
-            from retrieval.tabular_queries import get_average_sgpa, count_failures, list_students_below_sgpa, get_student_record, get_student_by_name, generate_and_run_sql
+            from retrieval.tabular_queries import (
+                get_average_sgpa,
+                count_failures,
+                list_students_below_sgpa,
+                get_student_record,
+                get_student_by_name,
+                generate_and_run_sql,
+                is_fallback_sentinel,
+            )
             from retrieval.sql_templates import match_template
             from retrieval.intent import classify_tabular_intent
 
-            # The tabular path can still fail on a tenant that HAS a db (empty result,
-            # lookup error). Guard the block so those outcomes fall back too.
             try:
-                # P3.12: try a deterministic parameterized template FIRST (no LLM,
-                # works offline). Only unmatched patterns fall through to the cascade
-                # / LLM text-to-SQL below.
                 matched = match_template(query)
                 if matched:
                     fn, kwargs = matched
-                    # Roster templates render student names + roll numbers. Ask them to
-                    # withhold identities when the gate is on and the requester is not
-                    # privileged. Templates that emit no identity don't accept the kwarg,
-                    # so it is passed only to those that do — no behaviour change at all
-                    # while PII_ROLE_GATE is off, which is the shipped default.
                     if config.PII_ROLE_GATE and role not in config.PII_PRIVILEGED_ROLES:
                         import inspect
                         if "redact" in inspect.signature(fn).parameters:
@@ -303,8 +300,7 @@ Query: "{query}"
                     result = await asyncio.to_thread(fn, tenant_id=self.tenant_id, **kwargs)
                     metadata["debug_sql"] = result.get("debug_sql")
                     metadata["template"] = result.get("template")
-                    # A valid tabular answer (incl. a legitimate "no rows") wins; only
-                    # an empty answer falls through to the FACT fallback.
+                    metadata["tabular_short_circuit"] = True
                     if str(result.get("answer", "")).strip():
                         return qtype, result["answer"], metadata
                 else:
@@ -324,28 +320,28 @@ Query: "{query}"
                     elif intent.kind == "record_by_roll":
                         context = get_student_record(intent.params["roll"], self.tenant_id)
             except Exception as e:
-                # No DB / lookup error — log the source name only, never a payload.
                 logging.warning("TABULAR path failed (%s); fallback_enabled=%s",
                                 type(e).__name__, config.TABULAR_FACT_FALLBACK)
                 metadata["tabular_error"] = type(e).__name__
                 context = ""
 
-            # TABULAR-miss -> FACT fallback. Reassign qtype to FACT so the answer is
-            # SYNTHESISED from the vector context (not returned raw) and the route is
-            # honestly reported as FACT to the recovered question.
-            if config.TABULAR_FACT_FALLBACK and not str(context).strip():
+            # Sentinel-free TABULAR->FACT fallback
+            is_sentinel, sentinel_kind = is_fallback_sentinel(context)
+            if config.TABULAR_FACT_FALLBACK and is_sentinel:
                 context = self._fact_context(query)
-                metadata["tabular_fallback"] = "TABULAR->FACT"
+                metadata["tabular_fallback"] = f"TABULAR->FACT ({sentinel_kind})"
+                metadata["fallback_reason"] = sentinel_kind
                 qtype = "FACT"
-                logging.info("TABULAR->FACT fallback engaged")
+                route_trace.append("FACT")
+                logging.info("TABULAR->FACT fallback engaged (%s)", sentinel_kind)
+            elif qtype == "TABULAR":
+                metadata["tabular_short_circuit"] = True
 
-        # Attach whatever provenance the chosen path collected. Empty for the
-        # graph/community paths, which carry no source metadata — that absence is
-        # itself the honest signal, and is why the GLOBAL prompt no longer asks
-        # the model to invent a citations section.
         sources = getattr(self, "_last_sources", [])
         if sources:
             metadata["sources"] = sources
+        elif not (qtype == "GLOBAL" and not config.GLOBAL_CHUNK_FANOUT):
+            metadata["sources"] = []
 
         return qtype, context, metadata
 

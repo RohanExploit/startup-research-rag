@@ -66,7 +66,7 @@ class TestSingleStudentGpaLookup:
 
     @pytest.mark.parametrize("q", [
         "What is the CGPA of Priyanka Deshmukh Ramrao?",
-        "cgpa of Rohan Vijay Gaikwad",
+        "cgpa of aarav kiran sharma",
         "sgpa of HAJARE NIKHIL RAJENDRA",
     ])
     def test_named_gpa_query_uses_fuzzy_name_search(self, q):

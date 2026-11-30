@@ -20,24 +20,31 @@ TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 if not TOKEN:
     raise RuntimeError("TELEGRAM_BOT_TOKEN not set in .env")
 
-API_URL = "http://localhost:8000/query"
-
-ADMIN_ID = "1990648223"
-TENANT_ID = "tenant_1"
+API_URL = os.environ.get("API_URL", "http://localhost:8000/query")
+API_KEY = os.environ.get("API_KEY", "")
+ADMIN_IDS = {
+    x.strip()
+    for x in os.environ.get("TELEGRAM_ADMIN_IDS", "").split(",")
+    if x.strip()
+}
+TENANT_ID = os.environ.get("TELEGRAM_TENANT_ID", "tenant_1")
 user_last_message_time = {}
 RATE_LIMIT_SECONDS = 5
 
 http_client = httpx.AsyncClient(timeout=120.0)
 auth_mgr = AllowlistManager()
 
+
 def is_admin(user_id: int) -> bool:
-    return str(user_id) == ADMIN_ID
+    return str(user_id) in ADMIN_IDS
+
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "Hello! I am the Company Brain.\n"
         "Ask me anything about our internal documents."
     )
+
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
@@ -60,17 +67,18 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
     thinking_msg = await update.message.reply_text("🤔 Thinking...")
 
+    headers = {"X-API-Key": API_KEY} if API_KEY else {}
     try:
-        response = await http_client.post(API_URL, json={
-            "query": user_query,
-            "tenant_id": TENANT_ID,
-            # Carry the sender through. Until now the bot authenticated the user and then
-            # threw their identity away, so the API answered every allowlisted user
-            # identically — including roster answers listing other students by name.
-            # The API ignores these unless config.PII_ROLE_GATE is on.
-            "user_id": uid,
-            "channel": "telegram",
-        })
+        response = await http_client.post(
+            API_URL,
+            headers=headers,
+            json={
+                "query": user_query,
+                "tenant_id": TENANT_ID,
+                "user_id": uid,
+                "channel": "telegram",
+            },
+        )
         response.raise_for_status()
         data = response.json()
 
@@ -126,5 +134,5 @@ if __name__ == "__main__":
     app.add_handler(CommandHandler("start", start))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
 
-    logging.info("Telegram bot starting (Open access, rate limit %s, Admin: %s)", RATE_LIMIT_SECONDS, ADMIN_ID)
+    logging.info("Telegram bot starting (rate limit %ss, configured admins: %d)", RATE_LIMIT_SECONDS, len(ADMIN_IDS))
     app.run_polling()

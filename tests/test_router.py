@@ -51,7 +51,7 @@ async def test_deterministic_tabular_override_skips_llm(router, monkeypatch):
         router_mod._http_client, "post",
         AsyncMock(side_effect=AssertionError("classify must not call Ollama for student queries")),
     )
-    qtype, reason = await router.classify_query("search for Gaikwad Rohan")
+    qtype, reason = await router.classify_query("search for Sharma Aarav")
     assert qtype == "TABULAR"
 
 

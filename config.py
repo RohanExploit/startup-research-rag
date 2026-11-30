@@ -307,3 +307,31 @@ GLOBAL_CHUNK_FANOUT = _truthy(os.environ.get("GLOBAL_CHUNK_FANOUT", "1"))
 # want breadth (a ranking across a whole table, a theme across documents) rather than the
 # single best passage — but the char budget still bounds what actually reaches the prompt.
 GLOBAL_FANOUT_K = int(os.environ.get("GLOBAL_FANOUT_K", "30"))
+
+# --- Hybrid Dense + Sparse BM25/FTS5 Search & Optional Reranker (M3) ---
+HYBRID_SEARCH_ENABLED = _truthy(os.environ.get("HYBRID_SEARCH_ENABLED", "1"))
+RRF_K = int(os.environ.get("RRF_K", "60"))
+RERANK_ENABLED = _truthy(os.environ.get("RERANK_ENABLED", "0"))
+RERANK_MODEL = os.environ.get("RERANK_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
+
+# --- Pluggable LLM Provider Abstraction (M3) ---
+# Allowed values: "ollama" (default, local), "openai" (OpenAI-compatible: NVIDIA/Groq/OpenAI;
+# strictly gated by ALLOW_EXTERNAL_LLM=1), "extractive" (deterministic offline grounded fallback).
+LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "ollama").strip().lower()
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
+OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://integrate.api.nvidia.com/v1")
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "meta/llama-3.1-70b-instruct")
+
+# --- Security, Caching & Audit Trail (M4) ---
+ROUTER_CACHE_MAX_SIZE = int(os.environ.get("ROUTER_CACHE_MAX_SIZE", "16"))
+AUDIT_LOG_PATH = Path(os.environ.get("AUDIT_LOG_PATH", str(PROJECT_ROOT / "data" / "audit.jsonl")))
+CORS_ORIGINS = [
+    o.strip()
+    for o in os.environ.get(
+        "CORS_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000",
+    ).split(",")
+    if o.strip()
+]
+ALLOW_INSECURE_NON_LOOPBACK = _truthy(os.environ.get("ALLOW_INSECURE_NON_LOOPBACK", "0"))
+

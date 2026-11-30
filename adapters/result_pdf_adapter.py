@@ -45,3 +45,19 @@ def load_student_record(tenant_id: str, roll_no: str) -> StudentRecord:
         )
     finally:
         con.close()
+
+
+class DBATUResultPDFAdapter:
+    name: str = "dbatu_result_pdf"
+
+    def can_handle(self, file_path: Path) -> bool:
+        p = Path(file_path)
+        return p.suffix.lower() == ".pdf" and any(
+            kw in p.name.lower() for kw in ("result", "cr report", "reg", "grade", "marksheet")
+        )
+
+    def extract_records(self, file_path: Path):
+        from ingestion.parse_tabular import parse_tabular_data
+
+        clean, review, _cancelled = parse_tabular_data([str(file_path)])
+        return clean, review

@@ -65,19 +65,8 @@ AUDIT_REGISTRY = [
     {"id": "21", "name": "Decision Intelligence",     "category": "decision",     "weight": 0.05, "gate": False},
 ]
 
-# Category → scorecard weight (spec)
-CATEGORY_WEIGHTS = {
-    "integrity":    0.20,
-    "security":     0.20,
-    "retrieval":    0.15,
-    "hallucination":0.10,
-    "observability":0.10,
-    "reliability":  0.10,
-    "performance":  0.10,
-    "compliance":   0.05,
-    "regression":   0.03,
-    "decision":     0.05,
-}
+# Single source of truth for category weights (sum == 1.00)
+from audit.scorecard import CATEGORY_WEIGHTS
 
 # Persistent results store (in-memory for demo; production uses DB)
 _last_results: dict = {}
@@ -640,28 +629,40 @@ def _compute_scorecard(results: list[dict]) -> dict:
         by_category.setdefault(cat, []).append(r)
 
     category_scores = {}
-    for cat, audits in by_category.items():
+    weighted_total = 0.0
+    for cat, weight in CATEGORY_WEIGHTS.items():
+        audits = by_category.get(cat, [])
         passed = sum(1 for a in audits if a["status"] == "PASS")
         total = len(audits)
-        category_scores[cat] = {"passed": passed, "total": total, "pct": round(passed / total * 100) if total else 0}
+        pct = round(passed / total * 100, 1) if total else 0.0
+        contrib = round(weight * pct, 2)
+        weighted_total += contrib
+        category_scores[cat] = {
+            "passed": passed,
+            "total": total,
+            "pct": pct,
+            "weight": weight,
+            "weighted_contribution": contrib,
+        }
 
-    # Overall weighted score (simplified: average pass rate across categories)
     total_pass = sum(1 for r in results if r["status"] == "PASS")
     total = len(results)
-    overall_pct = round(total_pass / total * 100) if total else 0
+    overall_pct = round(total_pass / total * 100, 1) if total else 0.0
+    weighted_score = round(weighted_total, 2)
 
-    # Production gate: any gate audit that failed?
     gate_failures = [r for r in results if r["gate"] and r["status"] == "FAIL"]
     gate_passed = len(gate_failures) == 0
 
     return {
         "overall_pct": overall_pct,
+        "weighted_score": weighted_score,
+        "category_weights": dict(CATEGORY_WEIGHTS),
         "total_pass": total_pass,
         "total_audits": total,
         "gate_passed": gate_passed,
         "gate_failures": [{"id": f["id"], "name": f["name"]} for f in gate_failures],
         "category_scores": category_scores,
-        "production_ready": gate_passed and overall_pct >= 80,
+        "production_ready": gate_passed and weighted_score >= 85.0,
     }
 
 
@@ -678,13 +679,13 @@ async def _audit_event_stream() -> AsyncGenerator[str, None]:
     for i, audit in enumerate(AUDIT_REGISTRY):
         _run_progress.append({"id": audit["id"], "status": "running"})
         yield f"data: {json.dumps({'type': 'progress', 'id': audit['id'], 'name': audit['name'], 'status': 'running', 'index': i})}\n\n"
-        await asyncio.sleep(0.05)  # yield control
+        await asyncio.sleep(0.01)
 
         result = await _run_single_audit(audit)
         all_results.append(result)
         _last_results[audit["id"]] = result
         yield f"data: {json.dumps({'type': 'result', **result, 'index': i})}\n\n"
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0.01)
 
     scorecard = _compute_scorecard(all_results)
     _running = False
@@ -696,21 +697,41 @@ async def _audit_event_stream() -> AsyncGenerator[str, None]:
 @router.get("/status")
 async def audit_status():
     """Return current audit state."""
+    last_list = list(_last_results.values())
     return {
         "running": _running,
         "completed_count": len(_last_results),
         "total_audits": len(AUDIT_REGISTRY),
+        "category_weights": dict(CATEGORY_WEIGHTS),
         "registry": AUDIT_REGISTRY,
-        "last_results": list(_last_results.values()),
+        "last_results": last_list,
+        "last_scorecard": _compute_scorecard(last_list) if last_list else None,
     }
 
 
 @router.post("/run")
 async def audit_run():
-    """Trigger a full audit run (streaming via /audit/stream)."""
+    """Execute all 21 live audits and return the computed scorecard."""
+    global _running, _run_progress, _last_results
     if _running:
         return {"status": "already_running"}
-    return {"status": "use_stream", "message": "Connect to GET /audit/stream to run audits"}
+    _running = True
+    _run_progress = []
+    all_results = []
+    try:
+        for audit in AUDIT_REGISTRY:
+            result = await _run_single_audit(audit)
+            all_results.append(result)
+            _last_results[audit["id"]] = result
+        scorecard = _compute_scorecard(all_results)
+        return {
+            "status": "completed",
+            "total_audits": len(all_results),
+            "results": all_results,
+            "scorecard": scorecard,
+        }
+    finally:
+        _running = False
 
 
 @router.get("/stream")
@@ -731,6 +752,6 @@ async def audit_stream():
 async def audit_scorecard():
     """Return weighted scorecard from last run."""
     if not _last_results:
-        return {"error": "No audit results yet. Run /audit/stream first."}
+        return {"error": "No audit results yet. Run /audit/run or /audit/stream first."}
     results = list(_last_results.values())
     return _compute_scorecard(results)

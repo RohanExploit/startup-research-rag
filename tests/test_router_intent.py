@@ -15,7 +15,7 @@ def test_list_all_failed_at_least_routes_dynamic_sql():
 
 
 def test_search_for_name_routes_name_search():
-    intent = classify_tabular_intent("search for Rohan Gaikwad")
+    intent = classify_tabular_intent("search for aarav sharma")
     assert intent.kind == "name_search"
 
 
@@ -79,19 +79,19 @@ def test_student_named_without_roll_digits_routes_name_search():
 def test_result_of_name_routes_name_search_not_exact_sql():
     # Regression: "result of <name>" used to fall through to dynamic_sql, whose
     # exact case-sensitive `name = '...'` match missed reordered/differently-
-    # cased names ("Rohan Vijay gaikwad" != stored "GAIKWAD ROHAN VIJAY").
+    # cased names ("aarav kiran sharma" != stored "SHARMA AARAV KIRAN").
     # It must route to the order-independent fuzzy name_search path.
     for q in [
-        "result of Rohan Vijay gaikwad",
-        "result for rohan gaikwad",
-        "marks of gaikwad rohan vijay",
+        "result of aarav kiran sharma",
+        "result for aarav sharma",
+        "marks of sharma aarav kiran",
         "marksheet of Jane Doe",
         "grades for John Smith",
         # name-first / suffix order, no "of|for" — the second reported break
-        "rohan gaikwad result",
-        "gaikwad rohan result",
-        "rohan gaikwad marksheet",
-        "show rohan gaikwad result",
+        "aarav sharma result",
+        "sharma aarav result",
+        "aarav sharma marksheet",
+        "show aarav sharma result",
     ]:
         assert classify_tabular_intent(q).kind == "name_search", q
 

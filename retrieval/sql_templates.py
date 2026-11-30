@@ -300,15 +300,66 @@ _SGPA_THRESHOLD = re.compile(
 _SUBJECT_CODE = re.compile(r"\bBT[A-Z]{2,5}\d{3}[A-Z]?\b", re.I)
 
 
+def students_failed_in_subject(subject_code: str, tenant_id: str = None, redact: bool = False) -> dict:
+    code = subject_code.strip().upper()
+    sql = (
+        "SELECT DISTINCT roll_no, name, grade FROM exam_results "
+        "WHERE UPPER(subject_code) = ? AND is_fail ORDER BY roll_no"
+    )
+    rows, _ = _rows(tenant_id, sql, (code,))
+    if not rows:
+        return {
+            "answer": f"No students failed in subject {code}.",
+            "debug_sql": sql,
+            "template": "students_failed_in_subject",
+        }
+    lines = [f"Found {len(rows)} student(s) who failed in subject {code}:"]
+    for roll, name, grade in rows:
+        lines.append(f"- {_student_label(name, roll, redact)}: Grade {grade}")
+    return {
+        "answer": "\n".join(lines),
+        "debug_sql": sql,
+        "template": "students_failed_in_subject",
+    }
+
+
+def list_students_by_sgpa(limit: int | None = None, tenant_id: str = None, redact: bool = False) -> dict:
+    import config as _cfg
+
+    cap = min(int(limit), int(_cfg.SQL_ROW_LIMIT)) if limit is not None else int(_cfg.SQL_ROW_LIMIT)
+    sql = (
+        "SELECT DISTINCT roll_no, name, sgpa FROM exam_results "
+        "WHERE sgpa IS NOT NULL ORDER BY sgpa DESC, roll_no LIMIT ?"
+    )
+    rows, _ = _rows(tenant_id, sql, (cap,))
+    if not rows:
+        return {"answer": "No student SGPA data available.", "debug_sql": sql, "template": "list_students_by_sgpa"}
+    lines = [f"Students sorted by SGPA (showing {len(rows)}):"]
+    for i, (roll, name, sgpa) in enumerate(rows, 1):
+        lines.append(f"{i}. {_student_label(name, roll, redact)}: SGPA {sgpa:.2f}")
+    return {"answer": "\n".join(lines), "debug_sql": sql, "template": "list_students_by_sgpa"}
+
+
 def match_template(query: str):
     """Return (callable, kwargs) for a matched analytical template, else None."""
-    q = query.lower()
+    from retrieval.normalize import normalize_query
+
+    nq = normalize_query(query)
+    q = nq.canonical.lower()
 
     # queries naming specific subject codes (e.g. "compare BTCOE504A and
     # BTCOL506") are targeted comparisons, not requests for the full
-    # per-subject ranking — let these fall through to LLM text-to-SQL
+    # per-subject ranking — let multi-subject comparisons fall through to LLM text-to-SQL
     # instead of being swallowed by subject_failure_counts below.
     named_subjects = _SUBJECT_CODE.findall(query)
+
+    # Single named subject failure roster (e.g. "Which students failed in paper BTETC302?")
+    if (
+        len(named_subjects) == 1
+        and "fail" in q
+        and not any(w in q for w in ("how many", "count", "number of", "percent", "percentage", "%", "rate", "compare"))
+    ):
+        return students_failed_in_subject, {"subject_code": named_subjects[0].upper()}
 
     # if "subject" is mentioned before "fail", the question is scoped to
     # per-subject breakdown, not per-student — don't let the failed-most-
@@ -340,13 +391,17 @@ def match_template(query: str):
         return fail_percentage, {}
 
     # toppers / top N by sgpa
-    if "topper" in q or ("top" in q and "sgpa" in q) or ("highest" in q and "sgpa" in q):
+    if "topper" in q or (re.search(r"\btop\b", q) and "sgpa" in q) or ("highest" in q and "sgpa" in q):
         m = _TOP_N.search(q)
         return toppers_by_sgpa, ({"limit": int(m.group(1))} if m else {})
 
+    # list all students sorted by SGPA
+    if ("list all" in q or "list of student" in q) and "sgpa" in q and "below" not in q:
+        return list_students_by_sgpa, {}
+
     # per-subject failure counts
     if (not named_subjects and "subject" in q and "fail" in q
-            and ("per" in q or "each" in q or "which" in q or "wise" in q or "count" in q)):
+            and ("per" in q or "each" in q or "which" in q or "wise" in q or "count" in q or "most" in q)):
         return subject_failure_counts, {}
 
     # lowest / bottom students by SGPA (highest/top handled by toppers above)
@@ -356,8 +411,8 @@ def match_template(query: str):
 
     # count of students at/above an SGPA threshold (mirrors below_sgpa)
     if ("sgpa" in q and not named_subjects and "subject" not in q and "fail" not in q
-            and ("above" in q or "greater" in q or "or more" in q or "at least" in q or ">=" in q)
-            and ("how many" in q or "number of" in q or "count" in q)):
+            and ("above" in q or "greater" in q or "or more" in q or "at least" in q or ">=" in q or "higher" in q)
+            and ("how many" in q or "number of" in q or "count" in q or "students" in q)):
         m = _SGPA_THRESHOLD.search(q)
         return count_sgpa_at_least, {"threshold": float(m.group(1)) if m else 9.0}
 

@@ -3,7 +3,6 @@ from pathlib import Path as _Path
 for _p in (_Path(__file__).resolve().parent, _Path(__file__).resolve().parent.parent):
     if str(_p) not in _sys.path:
         _sys.path.append(str(_p))
-from config import PROJECT_ROOT
 import pdfplumber
 import re
 import json
@@ -462,21 +461,58 @@ def store_in_duckdb(clean_records, needs_review, all_cancelled_seats, db_path):
     finally:
         conn.close()
 
-if __name__ == '__main__':
-    pdfs = [
-        f"{PROJECT_ROOT}/Results Dataset/cse 5 reg.pdf",
-        f"{PROJECT_ROOT}/Results Dataset/AIDS Result.pdf",
-        f"{PROJECT_ROOT}/Results Dataset/Bachelor of Technology (Computer Science and Engineering)_5(DECEMBER_2025) - CR Report.pdf"
-    ]
-    db_path = f"{PROJECT_ROOT}/data/tenants/tenant_1/tabular.duckdb"
+def _cli() -> int:
+    import argparse
+    from config import DEFAULT_TENANT_ID, tenant_dir
 
+    parser = argparse.ArgumentParser(
+        description="Parse institutional result PDFs into per-tenant tabular.duckdb."
+    )
+    parser.add_argument(
+        "--tenant",
+        default=DEFAULT_TENANT_ID,
+        help="Target tenant ID (default: DEFAULT_TENANT_ID)",
+    )
+    parser.add_argument(
+        "--input",
+        nargs="+",
+        help="One or more PDF file paths or directories to parse.",
+    )
+    parser.add_argument(
+        "--db",
+        default=None,
+        help="Optional explicit output path for tabular.duckdb.",
+    )
+    args = parser.parse_args()
+
+    pdfs: list[str] = []
+    if args.input:
+        for item in args.input:
+            p = Path(item)
+            if p.is_dir():
+                pdfs.extend(str(f) for f in sorted(p.glob("*.pdf")))
+            elif p.is_file():
+                pdfs.append(str(p))
+    else:
+        raw_dir = tenant_dir(args.tenant) / "raw"
+        if raw_dir.is_dir():
+            pdfs = [str(f) for f in sorted(raw_dir.glob("*.pdf"))]
+
+    if not pdfs:
+        print("No PDF inputs found. Pass --input <pdf_or_dir> or populate tenant raw/.")
+        return 0
+
+    db_path = args.db or str(tenant_dir(args.tenant) / "tabular.duckdb")
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
 
     clean, review, cancelled = parse_tabular_data(pdfs)
-
     print(f"Parsed {len(clean)} clean records.")
     print(f"Parsed {len(review)} needs-review records.")
     print(f"Found {len(cancelled)} cancelled seats globally.")
-
     store_in_duckdb(clean, review, cancelled, db_path)
     print(f"Stored records in {db_path}")
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(_cli())

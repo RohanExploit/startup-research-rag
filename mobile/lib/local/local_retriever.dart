@@ -28,12 +28,22 @@ class LocalRetriever {
     'count',
     'percentage',
     'percent',
-    'top',
+    'most',
     'highest',
     'lowest',
     'average',
     'list',
   ];
+
+  static final RegExp _topWordPattern = RegExp(r'\btop\b', caseSensitive: false);
+  static final RegExp _negatedPassPattern = RegExp(
+    r"\b(?:did\s+not|didn't|have\s+not|haven't|not)\s+(?:pass(?:ed)?|clear(?:ed)?)\b",
+    caseSensitive: false,
+  );
+  static final RegExp _relationPattern = RegExp(
+    r'\b(?:who\s+heads|which\s+trust|works\s+with|operates|connected\s+to|related\s+to|runs)\b',
+    caseSensitive: false,
+  );
 
   static const List<String> _domainWords = [
     'pass',
@@ -41,7 +51,9 @@ class LocalRetriever {
     'student',
     'sgpa',
     'subject',
+    'paper',
     'backlog',
+    'clear',
   ];
 
   // FTS5 operator characters that must be stripped or escaped before a
@@ -68,17 +80,63 @@ class LocalRetriever {
     }
 
     final lower = query.toLowerCase();
-    final hasAggregate = _aggregateWords.any((w) => lower.contains(w));
+    final hasAggregate =
+        _aggregateWords.any((w) => lower.contains(w)) || _topWordPattern.hasMatch(lower);
     final hasDomain = _domainWords.any((w) => lower.contains(w));
 
     if (hasAggregate && hasDomain) {
       return _routeTabular(lower, query);
     }
 
+    if (_relationPattern.hasMatch(lower)) {
+      return _routeLocalGraphHybrid(query);
+    }
+
     return _routeFact(query);
   }
 
+  Future<RetrievalResult> _routeLocalGraphHybrid(String query) async {
+    final factResult = await _routeFact(query);
+    final terms = query
+        .split(RegExp(r'[^A-Za-z0-9]+'))
+        .where((t) => t.length >= 4)
+        .take(4)
+        .toList();
+    final edgeLines = <String>[];
+    if (terms.isNotEmpty) {
+      try {
+        for (final term in terms) {
+          final rows = await brainDb.db.rawQuery(
+            'SELECT source, relation, target FROM graph_edges '
+            'WHERE LOWER(source) LIKE ? OR LOWER(target) LIKE ? LIMIT 15',
+            ['%${term.toLowerCase()}%', '%${term.toLowerCase()}%'],
+          );
+          for (final r in rows) {
+            final line = '${r['source']} -> ${r['relation']} -> ${r['target']}';
+            if (!edgeLines.contains(line)) edgeLines.add(line);
+          }
+        }
+      } catch (_) {
+        // graph_edges table may be empty or absent in minimal test DBs
+      }
+    }
+    if (edgeLines.isEmpty) {
+      return factResult;
+    }
+    final combined = '${edgeLines.join('\n')}\n\n${factResult.context}'.trim();
+    return RetrievalResult(
+      route: 'LOCAL',
+      context: combined,
+      sources: factResult.sources,
+      debugSql: 'graph_edges + FACT',
+    );
+  }
+
   Future<RetrievalResult> _routeTabular(String lower, String original) async {
+    // Normalize negated pass/clear polarity ("did not pass", "not cleared" -> fail)
+    final negatedPass = _negatedPassPattern.hasMatch(lower);
+    final normalizedLower = lower.replaceAll(RegExp(r'\bpapers?\b'), 'subject');
+
     // Small integers only (roll numbers are handled separately above and
     // never reach this branch).
     final numMatch = RegExp(r'\b\d{1,3}\b').firstMatch(original);
@@ -87,33 +145,33 @@ class LocalRetriever {
     String answer;
     String debugSql;
 
-    if (lower.contains('pass') &&
-        (lower.contains('percentage') || lower.contains('percent'))) {
+    if (!negatedPass &&
+        normalizedLower.contains('pass') &&
+        (normalizedLower.contains('percentage') || normalizedLower.contains('percent'))) {
       answer = await _tabular.passPercentage();
       debugSql = 'passPercentage()';
-    } else if (lower.contains('fail') &&
-        (lower.contains('percentage') || lower.contains('percent'))) {
+    } else if ((negatedPass || normalizedLower.contains('fail')) &&
+        (normalizedLower.contains('percentage') || normalizedLower.contains('percent'))) {
       answer = await _tabular.failPercentage();
       debugSql = 'failPercentage()';
-    } else if (lower.contains('backlog') ||
-        (lower.contains('fail') &&
-            (lower.contains('how many') ||
-                lower.contains('count') ||
-                lower.contains('list')))) {
+    } else if (negatedPass ||
+        normalizedLower.contains('backlog') ||
+        (normalizedLower.contains('fail') &&
+            (normalizedLower.contains('how many') ||
+                normalizedLower.contains('count') ||
+                normalizedLower.contains('list')))) {
       final threshold = n ?? 1;
       answer = await _tabular.studentsFailedAtLeast(threshold);
       debugSql = 'studentsFailedAtLeast($threshold)';
-    } else if (lower.contains('subject') &&
-        (lower.contains('fail') || lower.contains('backlog'))) {
+    } else if (normalizedLower.contains('subject') &&
+        (normalizedLower.contains('fail') || normalizedLower.contains('backlog'))) {
       answer = await _tabular.subjectFailureCounts();
       debugSql = 'subjectFailureCounts()';
-    } else if (lower.contains('top') || lower.contains('highest')) {
+    } else if (_topWordPattern.hasMatch(normalizedLower) || normalizedLower.contains('highest')) {
       final limit = n ?? 5;
       answer = await _tabular.topByScgpa(limit);
       debugSql = 'topByScgpa($limit)';
     } else {
-      // Generic fallback for aggregate+domain queries that don't match a
-      // more specific pattern above.
       answer = await _tabular.passPercentage();
       debugSql = 'passPercentage() [fallback]';
     }

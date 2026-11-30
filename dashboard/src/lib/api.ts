@@ -3,7 +3,8 @@
  * All types mirror the actual Pydantic response models in api/main.py
  */
 
-export const API_BASE = "http://127.0.0.1:8000";
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_BASE?.replace(/\/+$/, "") || "http://127.0.0.1:8000";
 
 /**
  * Optional admin API key. When the backend runs with REQUIRE_API_KEY=1, set
@@ -46,9 +47,12 @@ export interface QueryResponse {
   query_type: QueryType;
   answer: string;
   context_used: string;
+  debug_sql?: string | null;
+  original_qtype?: string | null;
+  provider?: string | null;
   metadata: {
-    fallback_reason?: string;   // e.g. "ollama_exception:RequestError"
-    sources?: SourceRef[];      // provenance; absent on the graph/community paths
+    fallback_reason?: string;
+    sources?: SourceRef[];
     [key: string]: unknown;
   };
 }
@@ -56,6 +60,7 @@ export interface QueryResponse {
 export interface OllamaStatus {
   reachable: boolean;
   model: string;
+  base_url?: string;
   vram_used_gb: number | null;
   vram_total_gb: number | null;
 }
@@ -67,10 +72,12 @@ export interface TenantInfo {
   doc_count: number;
   last_indexed_at: string | null;
   has_pipeline_output: boolean;
+  has_bm25?: boolean;
 }
 
 export interface AdminStatus {
   ollama: OllamaStatus;
+  provider?: string;
   tenants: TenantInfo[];
   registered_tenant_count: number;
   total_docs: number;
@@ -95,9 +102,125 @@ export async function postQuery(
   return res.json();
 }
 
+export interface StreamCallbacks {
+  onMetadata?: (meta: Record<string, unknown>) => void;
+  onToken?: (token: string) => void;
+  onDone?: (info: Record<string, unknown>) => void;
+  onError?: (err: string) => void;
+}
+
+export async function streamQuery(
+  query: string,
+  tenant_id: string,
+  callbacks: StreamCallbacks,
+  signal?: AbortSignal
+): Promise<void> {
+  const res = await apiFetch(`/query/stream`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query, tenant_id }),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    const detail = await res.text().catch(() => res.statusText);
+    throw new Error(`Stream error ${res.status}: ${detail}`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let currentEvent = "message";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (line.startsWith("event:")) {
+        currentEvent = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        const dataStr = line.slice(5).trim();
+        try {
+          const parsed = JSON.parse(dataStr);
+          if (currentEvent === "metadata") callbacks.onMetadata?.(parsed);
+          else if (currentEvent === "token") callbacks.onToken?.(String(parsed.token ?? ""));
+          else if (currentEvent === "done") callbacks.onDone?.(parsed);
+          else if (currentEvent === "error") callbacks.onError?.(String(parsed.error ?? dataStr));
+        } catch {
+          if (currentEvent === "token") callbacks.onToken?.(dataStr);
+        }
+      }
+    }
+  }
+}
+
+export async function getTenants(): Promise<{ id: string; doc_count: number; student_count: number; has_manifest: boolean; has_duckdb: boolean; has_bm25?: boolean; last_indexed: string | null }[]> {
+  const res = await apiFetch(`/tenants`);
+  if (!res.ok) throw new Error(`Failed to fetch tenants: ${res.status}`);
+  const data = await res.json();
+  return data.tenants ?? [];
+}
+
+export async function createTenant(tenant_id: string, description = ""): Promise<{ tenant_id: string; created: boolean }> {
+  const res = await apiFetch(`/tenants`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tenant_id, description }),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => res.statusText);
+    throw new Error(`Create tenant failed (${res.status}): ${detail}`);
+  }
+  return res.json();
+}
+
+export async function deleteDocument(tenant_id: string, filename: string): Promise<{ deleted: boolean; reindexed: boolean }> {
+  const res = await apiFetch(`/documents/${encodeURIComponent(tenant_id)}/${encodeURIComponent(filename)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => res.statusText);
+    throw new Error(`Delete document failed (${res.status}): ${detail}`);
+  }
+  return res.json();
+}
+
+export async function reindexTenant(tenant_id: string): Promise<{ status: string }> {
+  const res = await apiFetch(`/documents/${encodeURIComponent(tenant_id)}/reindex`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => res.statusText);
+    throw new Error(`Reindex failed (${res.status}): ${detail}`);
+  }
+  return res.json();
+}
+
+export async function resolveReview(
+  tenant_id: string,
+  record_id: string | number,
+  action: "approve" | "reject",
+  notes = ""
+): Promise<{ resolved: boolean }> {
+  const res = await apiFetch(
+    `/review/${encodeURIComponent(tenant_id)}/${encodeURIComponent(String(record_id))}/resolve`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, notes }),
+    }
+  );
+  if (!res.ok) {
+    const detail = await res.text().catch(() => res.statusText);
+    throw new Error(`Resolve review failed (${res.status}): ${detail}`);
+  }
+  return res.json();
+}
+
 export async function getAdminStatus(): Promise<AdminStatus> {
   const res = await apiFetch(`/admin/status`, {
-    next: { revalidate: 0 },   // no cache — always live
+    next: { revalidate: 0 },
   } as RequestInit);
   if (!res.ok) throw new Error(`Status fetch failed: ${res.status}`);
   return res.json();

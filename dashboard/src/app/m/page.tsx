@@ -8,19 +8,10 @@ import Composer from "@/components/mobile/Composer";
 import s from "@/components/mobile/mobile.module.css";
 
 // ─── Tenants ──────────────────────────────────────────────────────────
-// tenant_1 = the real institutional corpus (student records in DuckDB, fee
-// receipts, the ICETIS brochure). tenant_bench = the 30-document synthetic
-// corpus the 88.9% headline was measured on.
 const TENANTS = [
-  { id: "tenant_1", label: "tenant_1 · real data" },
-  { id: "tenant_bench", label: "tenant_bench · benchmark" },
+  { id: "tenant_1", label: "tenant_1 · institutional" },
+  { id: "demo_college", label: "demo_college · demo" },
 ] as const;
-
-// ─── Starter questions ────────────────────────────────────────────────
-// Every one of these was run against the live API before shipping the screen;
-// the "abstains" entries really do return "I don't have enough information".
-// Kinds describe what the question *is*, not which route will take it — the
-// router is 54.3% accurate and the badge on the answer tells the truth.
 
 type Chip = { kind: string; query: string; icon: "search" | "db" | "layers" | "spark" };
 
@@ -28,7 +19,7 @@ const CHIPS: Record<string, Chip[]> = {
   tenant_1: [
     {
       kind: "Student record",
-      query: "search for gaikwad rohan vijay",
+      query: "Show result for roll number 9990000000001",
       icon: "search",
     },
     {
@@ -38,7 +29,7 @@ const CHIPS: Record<string, Chip[]> = {
     },
     {
       kind: "Multi-hop relational",
-      query: "Which trust runs DACOE Karad?",
+      query: "Which trust runs the college?",
       icon: "layers",
     },
     {
@@ -47,21 +38,20 @@ const CHIPS: Record<string, Chip[]> = {
       icon: "spark",
     },
   ],
-  tenant_bench: [
+  demo_college: [
     {
       kind: "Fact lookup",
-      query:
-        "What is the sanctioned faculty strength of the Department of Computer Science and Engineering?",
+      query: "What minimum attendance percentage is required for end-semester exams?",
       icon: "search",
     },
     {
       kind: "Corpus-wide comparison",
-      query: "Which department has the best placement rate and which has the worst?",
+      query: "What are the main academic policies across departments?",
       icon: "db",
     },
     {
       kind: "Multi-hop relational",
-      query: "Who heads the department that operates the High Performance Computing Laboratory?",
+      query: "Who heads the department that operates the computing laboratory?",
       icon: "layers",
     },
     {
