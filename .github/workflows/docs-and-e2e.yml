@@ -1,0 +1,68 @@
+name: docs-and-e2e
+
+# Runs automatically on major events so no IDE/agent credits are needed.
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**", "tests/e2e/**", "scripts/**", "PROJECT.md", "TEST_INFRA.md"]
+  pull_request:
+  release:
+    types: [published]
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docs-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PRD/TRD present and non-trivial
+        run: |
+          for f in docs/PRD.md docs/TRD.md; do
+            test -s "$f" || { echo "missing $f"; exit 1; }
+            [ "$(wc -l < "$f")" -gt 100 ] || { echo "$f too short"; exit 1; }
+          done
+      - name: Markdown link check
+        uses: gaurav-nelson/github-action-markdown-link-check@v1
+        with:
+          folder-path: docs
+          use-quiet-mode: "yes"
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: |
+          pip install -U pip pytest pytest-asyncio reportlab
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          if [ -f pyproject.toml ]; then pip install -e . || true; fi
+      - name: Syntax check scripts
+        run: python -m py_compile scripts/sync_gdrive_backup.py
+      - name: PRD, TRD, README & Drive CLI E2E checks
+        run: |
+          pytest tests/e2e/test_tier1_features.py tests/e2e/test_tier2_boundaries.py \
+            -k "prd or trd or readme or gdrive_sync_script_exists or gdrive_sync_script_rejects or gdrive_sync_script_handles" \
+            -v
+
+  snapshot:
+    if: github.event_name == 'release' || github.event_name == 'schedule'
+    needs: [docs-check, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git bundle create repo.bundle --all
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repo-snapshot
+          path: repo.bundle
+          retention-days: 90
