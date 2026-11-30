@@ -44,5 +44,17 @@ if __name__ == "__main__":
 
     _preflight()
 
+    _loopback_hosts = {"127.0.0.1", "localhost", "::1"}
+    if args.host not in _loopback_hosts:
+        import config
+
+        if not config.require_api_key_enabled() and not getattr(config, "ALLOW_INSECURE_NON_LOOPBACK", False):
+            sys.stderr.write(
+                f"\n[start.py] REFUSING to bind non-loopback host '{args.host}' without REQUIRE_API_KEY=1.\n"
+                "Set REQUIRE_API_KEY=1 (and API_KEY or auth/api_keys.json) before exposing the API to the network,\n"
+                "or explicitly opt out for isolated testing with ALLOW_INSECURE_NON_LOOPBACK=1.\n\n"
+            )
+            sys.exit(2)
+
     import uvicorn
     uvicorn.run("api.main:app", host=args.host, port=args.port, reload=args.reload)

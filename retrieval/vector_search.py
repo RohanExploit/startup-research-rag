@@ -32,15 +32,31 @@ def _get_model(name: str = "all-MiniLM-L6-v2"):
 
 class VectorSearch:
     def __init__(self, tenant_id="tenant_1"):
-        self.embed_dir = tenant_dir(tenant_id) / "embeddings"
+        self.tenant_id = tenant_id
+        self.tenant_dir = tenant_dir(tenant_id)
+        self.embed_dir = self.tenant_dir / "embeddings"
         self.faiss_path = self.embed_dir / "faiss.index"
         self.data_path = self.embed_dir / "embeddings.pkl"
 
         self.index = None
         self.chunks = None
         self.model = None
+        self._query_cache = {}
+        self._cache_version = None
 
         self.load_index()
+
+    def _corpus_version(self) -> tuple[float | None, float | None]:
+        def _mtime(p: Path | None) -> float | None:
+            if p is None:
+                return None
+            try:
+                return p.stat().st_mtime
+            except OSError:
+                return None
+
+        tdir = getattr(self, "tenant_dir", None)
+        return (_mtime(getattr(self, "faiss_path", None)), _mtime(tdir / "bm25.sqlite" if tdir else None))
 
     def load_index(self):
         # chunks load from the safe .npy/.json format, falling back to legacy pickle
@@ -71,32 +87,62 @@ class VectorSearch:
         self.index = index
         self.model = _get_model()
         self._query_cache = {}
+        self._cache_version = self._corpus_version()
 
     def search(self, query: str, top_k: int = 5):
-        if not self.index:
-            return []
+        import config
+        from retrieval.hybrid_search import hybrid_search
 
-        # Cache the query embedding so repeated identical queries skip encoding (P4.14)
-        query_vec = self._query_cache.get(query)
-        if query_vec is None:
-            with _ENCODE_LOCK:
-                query_vec = self.model.encode([query])
-                faiss.normalize_L2(query_vec)
-            self._query_cache[query] = query_vec
+        cur_ver = self._corpus_version()
+        prev_ver = getattr(self, "_cache_version", None)
+        if prev_ver is not None and cur_ver != prev_ver:
+            self._query_cache = {}
+            self._cache_version = cur_ver
+            faiss_path = getattr(self, "faiss_path", None)
+            if faiss_path and faiss_path.exists() and self.index is None:
+                self.load_index()
+        elif prev_ver is None:
+            self._cache_version = cur_ver
 
-        with _ENCODE_LOCK:
-            distances, indices = self.index.search(query_vec, top_k)
+        if not hasattr(self, "_query_cache"):
+            self._query_cache = {}
 
         results = []
-        for i, idx in enumerate(indices[0]):
-            if idx == -1:
-                continue
-            chunk = self.chunks[idx]
-            results.append({
-                "content": chunk["page_content"],
-                "metadata": chunk["metadata"],
-                "score": float(distances[0][i])
-            })
+        if self.index and self.model is not None:
+            # Cache the query embedding so repeated identical queries skip encoding (P4.14)
+            query_vec = self._query_cache.get(query)
+            if query_vec is None:
+                with _ENCODE_LOCK:
+                    query_vec = self.model.encode([query])
+                    faiss.normalize_L2(query_vec)
+                self._query_cache[query] = query_vec
+
+            with _ENCODE_LOCK:
+                distances, indices = self.index.search(query_vec, top_k)
+
+            for i, idx in enumerate(indices[0]):
+                if idx == -1:
+                    continue
+                chunk = self.chunks[idx]
+                results.append({
+                    "content": chunk["page_content"],
+                    "text": chunk["page_content"],
+                    "metadata": chunk["metadata"],
+                    "source_file": (chunk.get("metadata") or {}).get("source", ""),
+                    "chunk_id": str(idx),
+                    "score": float(distances[0][i]),
+                })
+
+        tdir = getattr(self, "tenant_dir", None)
+        if tdir and getattr(config, "HYBRID_SEARCH_ENABLED", True) and (tdir / "bm25.sqlite").is_file():
+            return hybrid_search(
+                tdir,
+                query,
+                results,
+                top_k=top_k,
+                rrf_k=getattr(config, "RRF_K", 60),
+                enabled=True,
+            )
 
         return results
 

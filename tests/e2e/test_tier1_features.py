@@ -1690,8 +1690,9 @@ def test_repo_allowlist_json_valid_schema_and_zero_personal_pii() -> None:
     raw = allowlist_path.read_text(encoding="utf-8")
     data = json.loads(raw)
     assert isinstance(data, dict)
+    entry = data.get("tenant_1") if isinstance(data.get("tenant_1"), dict) else data
     for key in ("users", "telegram_users", "whatsapp_users", "roles"):
-        assert key in data, f"auth/allowlist.json missing schema key {key!r}"
+        assert key in entry, f"auth/allowlist.json missing schema key {key!r} in {entry}"
 
     forbidden_pii = ("rohan", "gaikwad", "1990648223", "9503312346")
     lower_raw = raw.lower()

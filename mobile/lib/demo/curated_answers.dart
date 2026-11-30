@@ -10,6 +10,9 @@
 // as freshly generated prose.
 library;
 
+import 'dart:convert';
+import 'package:flutter/services.dart' show rootBundle;
+
 /// One pre-written answer for a known question shape.
 class CuratedAnswer {
   /// The answer text, verbatim from the source document.
@@ -32,6 +35,36 @@ class CuratedAnswer {
     required this.sourceSection,
     required this.matchAny,
   });
+
+  factory CuratedAnswer.fromJson(Map<String, dynamic> json) {
+    return CuratedAnswer(
+      answer: (json['answer'] ?? '').toString(),
+      sourceDoc: (json['sourceDoc'] ?? json['source_doc'] ?? '').toString(),
+      sourceSection: (json['sourceSection'] ?? json['source_section'] ?? '').toString(),
+      matchAny: (json['matchAny'] ?? json['match_any'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+    );
+  }
+}
+
+/// Load tenant-scoped curated answers from a JSON asset (falls back to built-in defaults).
+Future<List<CuratedAnswer>> loadCuratedAnswers({
+  String assetPath = 'assets/curated_answers.json',
+}) async {
+  try {
+    final raw = await rootBundle.loadString(assetPath);
+    final decoded = jsonDecode(raw);
+    if (decoded is List) {
+      return decoded
+          .whereType<Map<String, dynamic>>()
+          .map(CuratedAnswer.fromJson)
+          .toList();
+    }
+  } catch (_) {
+    // Asset optional in unit tests / offline builds without custom JSON
+  }
+  return curatedAnswers;
 }
 
 const String _iceastiTable = '''

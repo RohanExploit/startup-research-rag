@@ -12,16 +12,16 @@ from datetime import datetime, timezone
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-# ─── Spec: category weights (must sum to 1.0) ────────────────────────────────
+# ─── Spec: category weights (must sum strictly to 1.00) ──────────────────────
 CATEGORY_WEIGHTS = {
-    "integrity":     0.20,
-    "security":      0.20,
-    "retrieval":     0.15,
+    "integrity":     0.22,
+    "security":      0.22,
+    "retrieval":     0.18,
     "observability": 0.10,
     "reliability":   0.10,
-    "performance":   0.10,
+    "performance":   0.08,
     "decision":      0.05,
-    "regression":    0.03,
+    "regression":    0.05,
 }
 
 # Production gate audits — failure = deployment blocked

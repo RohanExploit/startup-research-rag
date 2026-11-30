@@ -43,6 +43,15 @@ def build_faiss_index(embed_dir):
 
     logging.info(f"Built FAISS index with {index.ntotal} vectors of dimension {dimension}.")
 
+    # Build/rebuild per-tenant BM25 FTS5 lexical index for hybrid search (M3)
+    chunks = data.get("chunks") or []
+    try:
+        from retrieval.hybrid_search import build_bm25_index
+
+        build_bm25_index(embed_dir.parent, chunks)
+    except Exception as exc:
+        logging.warning("Failed to build BM25 index for %s: %s", embed_dir.parent, exc)
+
 if __name__ == "__main__":
     embed_dir = f"{PROJECT_ROOT}/data/tenants/tenant_1/embeddings"
     build_faiss_index(embed_dir)

@@ -9,11 +9,58 @@ import httpx
 from rapidfuzz import process, fuzz, utils
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
+from dataclasses import dataclass
+
 from config import tenant_dir
 import config
 from models.grades import FAIL_GRADES
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class TabularResult:
+    ok: bool
+    answer: str
+    sql: str | None = None
+    row_count: int = 0
+    error_kind: str | None = None
+    error_message: str | None = None
+    allow_fact_fallback: bool = False
+
+
+_SENTINEL_ERROR_PREFIXES = (
+    "no tabular/student data available",
+    "could not extract a valid student name or roll number",
+    "could not calculate average sgpa",
+    "failed to reach ollama",
+    "error executing sql:",
+    "query returned no results",
+)
+
+
+def is_fallback_sentinel(answer: str | None) -> tuple[bool, str | None]:
+    """Detect legacy truthy error strings that should trigger TABULAR->FACT fallback."""
+    text = (answer or "").strip()
+    if not text:
+        return True, "empty_result"
+    low = text.lower()
+    if low.startswith("no tabular/student data available"):
+        return True, "no_db"
+    if low.startswith("failed to reach ollama"):
+        return True, "llm_unavailable"
+    if low.startswith("query rejected by guardrail"):
+        return True, "guardrail_rejected"
+    if low.startswith("error executing sql:"):
+        return True, "sql_error"
+    if "not found (highest match score was below threshold)" in low or (
+        low.startswith("student with roll number ") and low.endswith(" not found.")
+    ):
+        return True, "empty_result"
+    for prefix in _SENTINEL_ERROR_PREFIXES:
+        if low.startswith(prefix):
+            return True, "empty_result"
+    return False, None
 
 def get_connection(tenant_id: str):
     """Read-only connection to the given tenant's tabular.duckdb.
@@ -287,21 +334,23 @@ def fuzzy_find_student(extracted_name: str, all_db_names: list[tuple[str, str]],
 
 async def get_student_by_name(name_query: str, tenant_id: str = None):
     """
-    Searches for a student by name using LLM extraction and rapidfuzz.
+    Searches for a student by roll number or name deterministically first,
+    falling back to LLM identifier extraction only when deterministic tokens are empty.
     """
-    extracted = await extract_student_identifier(name_query)
+    # 1. Deterministic roll number check FIRST (zero LLM round-trip, works offline)
+    roll_no_det = _roll_from_query(name_query)
+    if roll_no_det:
+        return get_student_record(str(roll_no_det), tenant_id)
 
-    # Roll number: trust a deterministic 10-15 digit match over the LLM.
-    roll_no_ext = _roll_from_query(name_query) or extracted.get("roll_no")
-    if roll_no_ext:
-        return get_student_record(str(roll_no_ext), tenant_id)
-
-    # Name: deterministic token strip is PRIMARY (it keeps every name word
-    # regardless of phrasing/order); the LLM's name is a fallback only when the
-    # strip yields nothing. This fixes cases where the LLM dropped a token
-    # (e.g. returned only "rohan" for "gaikwad rohan result").
-    name_ext = extracted.get("name")
+    # 2. Deterministic name tokens FIRST; only invoke LLM if no tokens survive stripping.
     det_tokens = _name_tokens_from_query(name_query)
+    extracted: dict = {"name": None, "roll_no": None}
+    if not det_tokens:
+        extracted = await extract_student_identifier(name_query)
+        if extracted.get("roll_no"):
+            return get_student_record(str(extracted["roll_no"]), tenant_id)
+
+    name_ext = extracted.get("name")
     search_tokens = det_tokens or [t for t in (name_ext or "").lower().split() if len(t) >= 2]
     if not search_tokens:
         return "Could not extract a valid student name or roll number from the query."
@@ -383,21 +432,27 @@ async def get_student_by_name(name_query: str, tenant_id: str = None):
 _STRIP_MD = re.compile(r'^```(?:sql)?\s*|\s*```$', re.IGNORECASE)
 _MULTI_STMT = re.compile(r';\s*\S')  # semicolon followed by non-whitespace → 2nd statement
 _LIMIT_MISSING = re.compile(r'\bLIMIT\b', re.IGNORECASE)
-_UNBOUNDED_LIMIT = 200  # cap applied when the model omits LIMIT entirely
+_UNBOUNDED_LIMIT = 200  # fallback default; config.SQL_ROW_LIMIT takes precedence at runtime
 _QUERY_TIMEOUT_SECONDS = 10  # kill runaway scans on the 4GB-VRAM / shared-CPU box
 
-# Only these tables/columns may appear in generated SQL — enforced deterministically,
-# never by asking the LLM nicely (see researchdoneby web based claude.md, section D).
+# Only these tables/columns may appear in generated SQL — enforced deterministically.
 _ALLOWED_TABLES = {"students", "student_subjects"}
 _TABLE_REF = re.compile(r'\b(?:FROM|JOIN)\s+([a-zA-Z_][a-zA-Z0-9_]*)', re.IGNORECASE)
-
-# DuckDB also supports FROM/JOIN directly against a quoted string literal
-# (e.g. FROM 'C:/some/file.csv' or FROM "some_ident") for its file-scanning
-# table functions. That's a quoted literal, not a bareword identifier, so it
-# is invisible to _TABLE_REF above — reject it outright rather than trying to
-# allowlist it, since no allowlisted table ever needs to be referenced by a
-# quoted literal.
 _FROM_NONIDENT = re.compile(r'\b(?:FROM|JOIN)\s+[\'"]', re.IGNORECASE)
+
+
+def _get_allowed_tables() -> set[str]:
+    cfg_tables = getattr(config, "SQL_ALLOWED_TABLES", None)
+    if cfg_tables:
+        return {str(t).strip().lower() for t in cfg_tables if str(t).strip()}
+    return set(_ALLOWED_TABLES)
+
+
+def _get_row_limit() -> int:
+    try:
+        return max(1, int(getattr(config, "SQL_ROW_LIMIT", _UNBOUNDED_LIMIT)))
+    except (TypeError, ValueError):
+        return _UNBOUNDED_LIMIT
 
 
 def _check_table_allowlist(sql: str) -> str | None:
@@ -405,7 +460,7 @@ def _check_table_allowlist(sql: str) -> str | None:
     if _FROM_NONIDENT.search(sql):
         return "Guardrail: query references a file/path literal instead of an allowlisted table."
     referenced = {m.group(1).lower() for m in _TABLE_REF.finditer(sql)}
-    disallowed = referenced - _ALLOWED_TABLES
+    disallowed = referenced - _get_allowed_tables()
     if disallowed:
         return f"Guardrail: query references non-allowlisted table(s): {sorted(disallowed)}"
     return None
@@ -432,9 +487,10 @@ def _sanitize_sql(raw: str) -> tuple[str, str | None]:
         return sql, table_rejection
 
     # Add a LIMIT cap if the model forgot one (prevents accidental full-table dumps)
+    row_limit = _get_row_limit()
     if not _LIMIT_MISSING.search(stripped):
-        sql = stripped + f" LIMIT {_UNBOUNDED_LIMIT}"
-        logger.info("SQL guardrail: no LIMIT found, capped at %d", _UNBOUNDED_LIMIT)
+        sql = stripped + f" LIMIT {row_limit}"
+        logger.info("SQL guardrail: no LIMIT found, capped at %d", row_limit)
 
     return sql, None
 

@@ -49,13 +49,13 @@ Every Survey feature from `explorer_survey_1`, `spec_miner_survey_2`, and `explo
 
 | # | Name | Scope | Dependencies | Status | Sub-Orch Conv ID |
 |---|------|-------|--------------|--------|------------------|
-| M1 | `agy-fast` Global Auto-Run, Initial Drive Copy & Env Bootstrap | Features #1, #2, #3 | none | IN_PROGRESS | `04337d9f94f51916d53fd3d39c0ab3fb` |
-| M2 | Startup-Level PRD & TRD + Teamwork Critique | Features #4, #5 | none | IN_PROGRESS | `60907f8b0c449bff19dd5a1385028643` |
-| M3 | Core RAG Engine: Accuracy, Hybrid Search & Pluggable Providers | Features #6, #7, #8, #9 | M1, M2 | PLANNED | — |
-| M4 | End-to-End Ingestion, Adapters, Security, API & Live Audit Engine | Features #10, #11, #12 | M3 | PLANNED | — |
-| M5 | Dashboard, Mobile, Bots, Packaging, Docker & CI Modernization | Features #13, #14, #15 | M3 | PLANNED | — |
-| E2E | Independent Opaque-Box E2E Test Track (`TEST_INFRA.md` → `TEST_READY.md`) | Feature #16 | none (parallel track; uses `.venv` once M1 completes) | IN_PROGRESS | `eb47c0c73ca95bbf076cb97dd2cdcd68` |
-| M6 | Final Milestone: Tiers 1–4 E2E Pass, Tier 5 Adversarial Hardening & Final Drive Sync | Feature #17 | M4, M5, E2E (`TEST_READY.md`) | PLANNED | — |
+| M1 | `agy-fast` Global Auto-Run, Initial Drive Copy & Env Bootstrap | Features #1, #2, #3 | none | DONE | `04337d9f94f51916d53fd3d39c0ab3fb` |
+| M2 | Startup-Level PRD & TRD + Teamwork Critique | Features #4, #5 | none | DONE | `60907f8b0c449bff19dd5a1385028643` |
+| M3 | Core RAG Engine: Accuracy, Hybrid Search & Pluggable Providers | Features #6, #7, #8, #9 | M1, M2 | DONE | — |
+| M4 | End-to-End Ingestion, Adapters, Security, API & Live Audit Engine | Features #10, #11, #12 | M3 | DONE | — |
+| M5 | Dashboard, Mobile, Bots, Packaging, Docker & CI Modernization | Features #13, #14, #15 | M3 | DONE | — |
+| E2E | Independent Opaque-Box E2E Test Track (`TEST_INFRA.md` → `TEST_READY.md`) | Feature #16 | none (parallel track; uses `.venv` once M1 completes) | DONE | `eb47c0c73ca95bbf076cb97dd2cdcd68` |
+| M6 | Final Milestone: Tiers 1–4 E2E Pass, Tier 5 Adversarial Hardening & Final Drive Sync | Feature #17 | M4, M5, E2E (`TEST_READY.md`) | DONE | — |
 
 ## Interface Contracts
 

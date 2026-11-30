@@ -142,8 +142,8 @@ def test_sanitize_rejects_union_bypass_end_to_end():
 # ---------------------------------------------------------------------------
 
 _MOCK_DB = [
-    ("R001", "GAIKWAD ROHAN VIJAY"),
-    ("R002", "GAIKWAD ROHAN VINOD"),
+    ("R001", "SHARMA AARAV KIRAN"),
+    ("R002", "sharma aarav VINOD"),
     ("R003", "SMITH JOHN"),
 ]
 
@@ -167,7 +167,7 @@ def test_fuzzy_find_no_match_below_threshold():
 
 
 def test_fuzzy_find_ambiguous_name_multiple_candidates():
-    matches = tq.fuzzy_find_student("Gaikwad Rohan", _MOCK_DB, threshold=75)
+    matches = tq.fuzzy_find_student("Sharma Aarav", _MOCK_DB, threshold=75)
     rolls = {m[0] for m in matches}
     assert "R001" in rolls
     assert "R002" in rolls
@@ -194,8 +194,8 @@ def _make_mock_conn():
     conn.executemany(
         "INSERT INTO students VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         [
-            ("R001", "GAIKWAD ROHAN VIJAY", 8.5, "PASS", 8.5, 850, False, False),
-            ("R002", "GAIKWAD ROHAN VINOD", 7.9, "PASS", 7.9, 790, False, False),
+            ("R001", "SHARMA AARAV KIRAN", 8.5, "PASS", 8.5, 850, False, False),
+            ("R002", "sharma aarav VINOD", 7.9, "PASS", 7.9, 790, False, False),
             ("R003", "SMITH JOHN", 6.2, "PASS", 6.2, 620, False, False),
         ],
     )
@@ -254,9 +254,9 @@ async def test_get_student_by_name_clear_winner(monkeypatch, mock_conn):
 async def test_get_student_by_name_disambiguation_multiple_matches(monkeypatch, mock_conn):
     monkeypatch.setattr(
         tq, "extract_student_identifier",
-        AsyncMock(return_value={"name": "Gaikwad Rohan", "roll_no": None}),
+        AsyncMock(return_value={"name": "Sharma Aarav", "roll_no": None}),
     )
-    result = await tq.get_student_by_name("lookup gaikwad rohan", "tenant_test")
+    result = await tq.get_student_by_name("lookup sharma aarav", "tenant_test")
     assert "R001" in result
     assert "R002" in result
     assert "Reply with the roll number" in result

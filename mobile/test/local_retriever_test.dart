@@ -93,7 +93,7 @@ Future<BrainDb> _buildFixtureDb() async {
   final students = [
     {
       'roll_no': '2103139001',
-      'name': 'GAIKWAD ROHAN VIJAY',
+      'name': 'SHARMA AARAV KIRAN',
       'sgpa': 8.5,
       'estimated_sgpa': 8.5,
       'total_marks': 850,
@@ -361,10 +361,10 @@ void main() {
       expect(result.context, isNot(contains('2103139004 (')));
     });
 
-    test('studentByName("gaikwad rohan") finds GAIKWAD ROHAN VIJAY '
+    test('studentByName("sharma aarav") finds SHARMA AARAV KIRAN '
         'regardless of token order and case', () async {
       final db = brainDb.db;
-      final tokens = 'gaikwad rohan'
+      final tokens = 'sharma aarav'
           .trim()
           .split(RegExp(r'\s+'))
           .map((t) => t.toUpperCase())
@@ -377,7 +377,7 @@ void main() {
         args,
       );
       expect(rows.length, 1);
-      expect(rows.first['name'], 'GAIKWAD ROHAN VIJAY');
+      expect(rows.first['name'], 'SHARMA AARAV KIRAN');
 
       // Reversed token order must find the same student.
       final tokensReversed = tokens.reversed.toList();
@@ -389,7 +389,7 @@ void main() {
         args2,
       );
       expect(rows2.length, 1);
-      expect(rows2.first['name'], 'GAIKWAD ROHAN VIJAY');
+      expect(rows2.first['name'], 'SHARMA AARAV KIRAN');
     });
   });
 
@@ -448,7 +448,7 @@ void main() {
           .retrieve('What is the SGPA of student with roll number 2103139001?');
       expect(result.route, 'TABULAR');
       expect(result.context, contains('2103139001'));
-      expect(result.context, contains('GAIKWAD ROHAN VIJAY'));
+      expect(result.context, contains('SHARMA AARAV KIRAN'));
     });
 
     test('routes a definition question to FACT', () async {

@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   api:
     build: .
@@ -9,14 +7,26 @@ services:
       - ./data:/app/data
     environment:
       - PYTHONUNBUFFERED=1
+      - REQUIRE_API_KEY=${REQUIRE_API_KEY:-1}
+      - API_KEY=${API_KEY:-}
+      - ALLOW_EXTERNAL_LLM=${ALLOW_EXTERNAL_LLM:-0}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     command: uvicorn api.main:app --host 0.0.0.0 --port 8000
 
   telegram_bot:
     build: .
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     env_file:
       - .env
+    environment:
+      - API_URL=http://api:8000/query
     command: python bots/telegram_bot.py
 
   whatsapp_bot:
@@ -24,15 +34,19 @@ services:
     ports:
       - "8001:8001"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     env_file:
       - .env
+    environment:
+      - API_URL=http://api:8000/query
     command: uvicorn bots.whatsapp_bot:app --host 0.0.0.0 --port 8001
 
   scheduler:
     build: .
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     volumes:
       - ./data:/app/data
     command: python scheduler/weekly_ingest.py

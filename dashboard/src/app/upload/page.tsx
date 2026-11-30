@@ -1,21 +1,37 @@
 "use client";
-import { useState, useRef, ChangeEvent } from "react";
-import { apiFetch } from "@/lib/api";
+import { useState, useRef, useEffect, ChangeEvent } from "react";
+import { apiFetch, getTenants } from "@/lib/api";
 import { UploadIcon, CheckIcon, AlertIcon } from "@/components/icons";
 
 type UploadStatus = "IDLE" | "STAGING" | "PROCESSING" | "SUCCESS" | "FAILED";
+type UploadStages = Record<string, string>;
 
 export default function UploadPage() {
+  const [tenants, setTenants] = useState<string[]>(["tenant_1"]);
   const [tenant, setTenant] = useState("tenant_1");
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<UploadStatus>("IDLE");
+  const [stages, setStages] = useState<UploadStages | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    getTenants()
+      .then(list => {
+        const ids = list.map(t => t.id);
+        if (ids.length > 0) {
+          setTenants(ids);
+          setTenant(prev => (ids.includes(prev) ? prev : ids[0]));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       setFile(e.target.files[0]);
       setStatus("IDLE");
+      setStages(null);
       setErrorMsg(null);
     }
   };
@@ -23,6 +39,7 @@ export default function UploadPage() {
   const handleUpload = async () => {
     if (!file) return;
     setStatus("STAGING");
+    setStages(null);
     setErrorMsg(null);
 
     const formData = new FormData();
@@ -30,7 +47,6 @@ export default function UploadPage() {
     formData.append("tenant_id", tenant);
 
     try {
-      // 1. Upload to staging
       const uploadRes = await apiFetch(`/upload`, {
         method: "POST",
         body: formData,
@@ -43,17 +59,18 @@ export default function UploadPage() {
       const { upload_id, filename } = await uploadRes.json();
       setStatus("PROCESSING");
 
-      // 2. Trigger processing
       await apiFetch(`/upload/${upload_id}/process?tenant_id=${tenant}&filename=${encodeURIComponent(filename)}`, {
         method: "POST",
       });
 
-      // 3. Poll for status
       const pollInterval = setInterval(async () => {
         try {
           const statusRes = await apiFetch(`/upload/${upload_id}/status?tenant_id=${tenant}&filename=${encodeURIComponent(filename)}`);
           const statusData = await statusRes.json();
-          
+          if (statusData.stages && typeof statusData.stages === "object") {
+            setStages(statusData.stages);
+          }
+
           if (statusData.status === "SUCCESS") {
             clearInterval(pollInterval);
             setStatus("SUCCESS");
@@ -98,11 +115,20 @@ export default function UploadPage() {
                 disabled={status === "STAGING" || status === "PROCESSING"}
                 style={{ width: "100%", padding: "10px 14px", border: "1px solid var(--color-border)", borderRadius: 6, background: "var(--color-shell)", color: "var(--color-text)" }}
               >
-                {["tenant_1", "tenant_2", "stress_test"].map(t => (
+                {tenants.map(t => (
                   <option key={t} value={t}>{t}</option>
                 ))}
               </select>
             </div>
+            {stages && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                {Object.entries(stages).map(([k, v]) => (
+                  <span key={k} className={`badge ${v === "done" ? "badge-pass" : v === "failed" ? "badge-fail" : "badge-warn"}`}>
+                    {k}: {v}
+                  </span>
+                ))}
+              </div>
+            )}
 
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <label style={{ fontSize: "var(--text-sm)", color: "var(--color-muted)", fontWeight: 500 }}>Document File</label>

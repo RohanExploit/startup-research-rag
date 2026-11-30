@@ -881,66 +881,64 @@ db_path = sys.argv[1]
 con = duckdb.connect(db_path)
 con.execute('''
     CREATE TABLE IF NOT EXISTS students (
-        roll_no VARCHAR,
+        roll_no VARCHAR PRIMARY KEY,
         name VARCHAR,
-        semester INTEGER,
         sgpa DOUBLE,
-        cgpa DOUBLE,
-        status VARCHAR,
-        source_file VARCHAR
+        estimated_sgpa DOUBLE,
+        total_marks INTEGER,
+        result VARCHAR,
+        is_supply BOOLEAN,
+        seat_cancelled BOOLEAN
     )
 ''')
 con.execute('''
     CREATE TABLE IF NOT EXISTS student_subjects (
         roll_no VARCHAR,
         subject_code VARCHAR,
-        subject_name VARCHAR,
-        credits DOUBLE,
+        credit INTEGER,
         grade VARCHAR,
-        grade_points DOUBLE,
-        marks INTEGER,
-        source_file VARCHAR
+        grade_point DOUBLE,
+        raw_grade_string VARCHAR
     )
 ''')
 con.execute('''
     CREATE TABLE IF NOT EXISTS needs_review (
-        id INTEGER,
         roll_no VARCHAR,
         name VARCHAR,
-        reason VARCHAR,
-        raw_text VARCHAR,
-        source_file VARCHAR,
-        status VARCHAR
+        flags VARCHAR,
+        gap DOUBLE,
+        derived_max DOUBLE,
+        raw_block VARCHAR
     )
 ''')
 con.execute("DELETE FROM students")
 con.execute("DELETE FROM student_subjects")
 con.execute("DELETE FROM needs_review")
 con.executemany(
-    "INSERT INTO students VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO students VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     [
-        ("9990000000001", "SYNTH ALPHA", 5, 9.4, 9.2, "PASS", "synth_sem5.pdf"),
-        ("9990000000002", "SYNTH BETA", 5, 8.3, 8.1, "PASS", "synth_sem5.pdf"),
-        ("9990000000003", "SYNTH GAMMA", 3, 4.2, 4.5, "FAIL", "synth_sem3.pdf"),
-        ("9990000000004", "SYNTH DELTA", 3, 5.1, 5.4, "PASS", "synth_sem3.pdf"),
-        ("9990000000005", "SYNTH EPSILON", 5, 7.6, 7.5, "PASS", "synth_sem5.pdf"),
+        ("9990000000001", "SYNTH ALPHA", 9.4, 9.4, 620, "PASS", False, False),
+        ("9990000000002", "SYNTH BETA", 8.3, 8.3, 560, "PASS", False, False),
+        ("9990000000003", "SYNTH GAMMA", 4.2, 4.2, 310, "FAIL", False, False),
+        ("9990000000004", "SYNTH DELTA", 5.1, 5.1, 410, "PASS", False, False),
+        ("9990000000005", "SYNTH EPSILON", 7.6, 7.6, 520, "PASS", False, False),
     ],
 )
 con.executemany(
-    "INSERT INTO student_subjects VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO student_subjects VALUES (?, ?, ?, ?, ?, ?)",
     [
-        ("9990000000001", "BTCOC501", "Operating Systems", 4.0, "AA", 10.0, 92, "synth_sem5.pdf"),
-        ("9990000000002", "BTCOC501", "Operating Systems", 4.0, "BB", 8.0, 81, "synth_sem5.pdf"),
-        ("9990000000003", "BTETC302", "Digital Signals", 4.0, "FF", 0.0, 34, "synth_sem3.pdf"),
-        ("9990000000004", "BTETC302", "Digital Signals", 4.0, "AB", 0.0, 0, "synth_sem3.pdf"),
-        ("9990000000005", "BTCOC501", "Operating Systems", 0.0, "AU", 0.0, 65, "synth_sem5.pdf"),
+        ("9990000000001", "BTCOC501", 4, "AA", 36.0, "4 AA 36"),
+        ("9990000000002", "BTCOC501", 4, "BB", 32.0, "4 BB 32"),
+        ("9990000000003", "BTETC302", 4, "FF", 0.0, "4 FF 0"),
+        ("9990000000004", "BTETC302", 4, "AB", 34.0, "4 AB 34"),
+        ("9990000000005", "BTCOC501", 0, "AU", 0.0, "0 AU 0"),
     ],
 )
 con.executemany(
-    "INSERT INTO needs_review VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO needs_review VALUES (?, ?, ?, ?, ?, ?)",
     [
-        (1, "9990000000099", "SYNTH QUARANTINE ONE", "SGPA out of range", "SGPA=14.2", "synth_sem5.pdf", "PENDING"),
-        (2, "9990000000098", "SYNTH QUARANTINE TWO", "Missing subject grade", "BTCOC501 --", "synth_sem5.pdf", "PENDING"),
+        ("9990000000099", "SYNTH QUARANTINE ONE", "SGPA out of range", 4.2, 10.0, "SGPA=14.2"),
+        ("9990000000098", "SYNTH QUARANTINE TWO", "Missing subject grade", 1.0, 10.0, "BTCOC501 --"),
     ],
 )
 con.close()

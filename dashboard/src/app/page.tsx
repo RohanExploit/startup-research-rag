@@ -47,7 +47,7 @@ const ROUTES: { type: QueryType; blurb: string }[] = [
 
 const EXAMPLES = [
   "How many students failed at least 2 subjects?",
-  "search for gaikwad rohan vijay",
+  "Show result for roll number 9990000000001",
   "What is RAG-MicroSim?",
   "Which trust runs DACOE Karad?",
   "average SGPA",
@@ -277,9 +277,7 @@ function ResultSkeleton() {
 
 // ─── Main page ───────────────────────────────────────────────────
 
-// tenant_1 = real institutional data (369 students, DuckDB) — the TABULAR route.
-// tenant_bench = the 30-document benchmark corpus the 88.9% was measured on.
-const TENANTS = ["tenant_1", "tenant_bench"];
+const TENANTS = ["tenant_1", "demo_college"];
 
 export default function QueryConsolePage() {
   const [query, setQuery] = useState("");

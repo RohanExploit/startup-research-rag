@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { RefreshIcon } from "@/components/icons";
 
-interface OllamaStatus { reachable: boolean; model: string; vram_used_gb: number | null; vram_total_gb: number | null; }
+interface OllamaStatus { reachable: boolean; model: string; base_url?: string; vram_used_gb: number | null; vram_total_gb: number | null; }
 interface SystemStatus { ollama: OllamaStatus; registered_tenant_count: number; total_docs: number; timestamp: string; }
 
 function StatCard({ label, value, sub, color }: { label: string; value: string | number; sub?: string; color?: string }) {
@@ -83,10 +83,10 @@ export default function HealthPage() {
           </div>
           <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             {[
-              { label: "Endpoint", value: "http://127.0.0.1:11434" },
+              { label: "Endpoint", value: ollama?.base_url ?? "Configured on server" },
               { label: "Model", value: ollama?.model ?? "—" },
               { label: "VRAM", value: ollama?.vram_used_gb != null ? `${ollama.vram_used_gb} / ${ollama.vram_total_gb} GB` : "GPU info unavailable" },
-              { label: "Status", value: ollama?.reachable ? "Serving requests" : "Not reachable — queries will use NVIDIA API fallback" },
+              { label: "Status", value: ollama?.reachable ? "Serving requests" : "Not reachable — queries will use configured fallback" },
             ].map(row => (
               <div key={row.label} style={{ display: "flex", gap: 16, fontSize: "var(--text-sm)" }}>
                 <span style={{ color: "var(--color-muted)", width: 90, flexShrink: 0 }}>{row.label}</span>

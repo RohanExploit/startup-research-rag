@@ -158,6 +158,114 @@ Answer:
             logging.error(f"NVIDIA API fallback also failed: {fallback_e}")
             return "Sorry, both local generation and the fallback API encountered an error."
 
+def build_prompt(query: str, context: str, qtype: str = "LOCAL") -> str:
+    if qtype == "GLOBAL":
+        return f"""
+You are the "Company Brain", a helpful internal AI assistant answering a decision-assisting or broad query.
+Answer the user's query based ONLY on the provided context. If the answer is not in the context, say "I don't have enough information to answer that."
+
+You MUST format your answer using the following strict Markdown structure:
+### 1. Recommendation / Summary
+[Your high-level answer or recommendation]
+
+### 2. Supporting Evidence
+[Detailed points extracted from the context supporting the summary]
+
+Context:
+{context}
+
+Query: {query}
+Answer:
+        """
+    return f"""
+You are the "Company Brain", a helpful internal AI assistant for an educational institution.
+Answer the user's query using the provided context.
+
+If the context does not contain the answer, decide which kind of question it is:
+
+(a) It asks for a fact about THIS institution — its ranking, its fees, its results, its
+staff, its policies, its dates, its numbers. Answer exactly: "I don't have enough
+information to answer that." Never estimate, guess, or supply a typical value. A
+plausible-sounding number here is worse than no answer.
+
+(b) It asks what something MEANS or how something WORKS in general — a term, an
+abbreviation, a standard procedure, a concept. Reply in exactly this shape:
+
+I don't have enough information to answer that from your documents.
+
+General knowledge (not from your institution's records): <a short, direct explanation>
+
+Use option (b) only for genuinely general knowledge. Do not use it to introduce any
+figure, name, date, or policy that could be mistaken for this institution's own.
+
+Context:
+{context}
+
+Query: {query}
+Answer:
+        """
+
+
+async def generate_answer_with_meta(query: str, context: str, qtype: str = "LOCAL") -> tuple[str, str]:
+    """Generate an answer using the pluggable LLMProvider chain, returning (answer, provider_name).
+
+    Zero-egress guarantee: external providers are NEVER called when config.ALLOW_EXTERNAL_LLM=0.
+    When the primary local provider (Ollama) is unreachable and external egress is disabled,
+    falls back deterministically to ExtractiveFallbackProvider so offline deployments stay 200 OK.
+    """
+    from generation.providers import ExtractiveFallbackProvider, OpenAICompatibleProvider, get_provider
+
+    prompt = build_prompt(query, context, qtype)
+    provider = get_provider()
+
+    try:
+        ans = await provider.generate(prompt, temperature=0.0, max_tokens=512, num_ctx=config.OLLAMA_NUM_CTX)
+        if ans:
+            return ans, provider.name
+    except Exception as e:
+        logging.warning("Primary provider '%s' failed: %s", provider.name, e)
+
+    # Optional external fallback ONLY when explicitly enabled
+    if config.ALLOW_EXTERNAL_LLM and provider.name != "openai_compatible":
+        try:
+            ext = OpenAICompatibleProvider()
+            ans = await ext.generate(prompt, temperature=0.0, max_tokens=1024)
+            if ans:
+                return ans, ext.name
+        except Exception as ext_e:
+            logging.warning("External OpenAI-compatible fallback failed: %s", ext_e)
+
+    # Deterministic offline grounded fallback (never leaves the machine)
+    fallback = ExtractiveFallbackProvider()
+    ans = fallback.synthesize(query, context)
+    return ans, fallback.name
+
+
+async def stream_answer(query: str, context: str, qtype: str = "LOCAL"):
+    """Return (provider_name, async_token_iterator) for SSE /query/stream."""
+    from generation.providers import ExtractiveFallbackProvider, get_provider
+
+    prompt = build_prompt(query, context, qtype)
+    provider = get_provider()
+
+    async def _gen():
+        emitted = False
+        try:
+            async for tok in provider.stream(prompt, temperature=0.0, max_tokens=512, num_ctx=config.OLLAMA_NUM_CTX):
+                emitted = True
+                yield tok
+            if emitted:
+                return
+        except Exception as e:
+            logging.warning("Streaming via provider '%s' failed: %s; using extractive fallback.", provider.name, e)
+
+        fallback = ExtractiveFallbackProvider()
+        async for tok in fallback.stream(prompt):
+            yield tok
+
+    return provider.name, _gen()
+
+
 if __name__ == "__main__":
     import asyncio
     ctx = "RAG-MicroSim is a hybrid framework."

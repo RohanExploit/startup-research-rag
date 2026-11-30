@@ -88,7 +88,7 @@ Future<BrainDb> _buildFixtureDb() async {
 
   await db.insert('students', {
     'roll_no': '2103139001',
-    'name': 'GAIKWAD ROHAN VIJAY',
+    'name': 'SHARMA AARAV KIRAN',
     'sgpa': 8.5,
     'estimated_sgpa': 8.5,
     'total_marks': 850,
